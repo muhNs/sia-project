@@ -1,0 +1,107 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+:root {
+  font-family: "Plus Jakarta Sans", sans-serif;
+  color-scheme: light;
+}
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+
+.ai-agent-page {
+  container-type: inline-size;
+}
+
+.ai-agent-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.ai-history-desktop { display: none; }
+
+.ai-proposal-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.ai-proposal-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+@container (width >= 39.125rem) {
+  .ai-agent-grid {
+    grid-template-columns: minmax(0, 31fr) minmax(0, 47fr);
+  }
+}
+
+@container (width >= 55.0625rem) {
+  .ai-agent-grid {
+    grid-template-columns: minmax(0, 31fr) minmax(0, 47fr) minmax(11.875rem, 22fr);
+  }
+  .ai-history-desktop { display: flex; }
+}
+
+.ai-loading-spinner {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+  appearance: none;
+  border: 2px solid #cbd5e1;
+  border-inline-start-color: #4f46e5;
+  border-radius: 9999px;
+  animation: ai-spinner 0.9s linear infinite;
+}
+.ai-loading-spinner::-webkit-progress-bar,
+.ai-loading-spinner::-webkit-progress-value,
+.ai-loading-spinner::-moz-progress-bar { display: none; }
+@keyframes ai-spinner { to { rotate: 1turn; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-loading-spinner { animation-duration: 6s; }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .ai-loading-spinner {
+    border-color: CanvasText;
+    border-inline-start-color: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+/* Custom scrollbar untuk sidebar agar rapi */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #e2e8f0;
+  border-radius: 9999px;
+}
+
+/* Print only an explicitly selected report. Other pages retain normal print behavior. */
+@media print {
+  @page { size: A4; margin: 16mm; }
+  body:has(> .accounting-print-root) { background: white !important; }
+  body:has(> .accounting-print-root) > * { display: none !important; }
+  body:has(> .accounting-print-root) > .accounting-print-root { display: block !important; }
+  .accounting-print-root .report-document { border: 0; border-radius: 0; padding: 0; width: 100%; }
+  .accounting-print-root .report-document > div { overflow: visible; }
+  .accounting-print-root table { min-width: 0; width: 100%; }
+  .accounting-print-root thead { display: table-header-group; }
+  .accounting-print-root tfoot { display: table-row-group; }
+  .accounting-print-root tr { break-inside: avoid; }
+  .accounting-print-root header { break-after: avoid; }
+}
+.accounting-print-root { display: none; }

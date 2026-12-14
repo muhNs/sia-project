@@ -1,0 +1,1826 @@
+[
+  {
+    "reference_id": "REF-0001",
+    "date": "2025-01-01",
+    "description": "uang masuk dari PT INDO MITRA",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      2,
+      3
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "198000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4401",
+        "account_name": "Pendapatan Lain-lain",
+        "debit": "0.00",
+        "credit": "198000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0002",
+    "date": "2025-01-01",
+    "description": "Talangan operasional kantor menggunakan uang mas yan",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      4,
+      5
+    ],
+    "lines": [
+      {
+        "account_code": "2101",
+        "account_name": "Hutang",
+        "debit": "3784859.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3784859.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0003",
+    "date": "2025-01-01",
+    "description": "Talangan operasional kantor menggunakan uang mas yudi",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      6,
+      7
+    ],
+    "lines": [
+      {
+        "account_code": "2101",
+        "account_name": "Hutang",
+        "debit": "2834100.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2834100.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0004",
+    "date": "2025-01-01",
+    "description": "Gaji desember EKO",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      8,
+      9
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3250000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3250000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0005",
+    "date": "2025-01-01",
+    "description": "Gaji desember YAN",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      10,
+      11
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3250000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3250000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0006",
+    "date": "2025-01-01",
+    "description": "Gaji desember RIDZKY",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      12,
+      13
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3250000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3250000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0007",
+    "date": "2025-01-01",
+    "description": "Gaji desember AGUNG",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      14,
+      15
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3250000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3250000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0008",
+    "date": "2025-01-01",
+    "description": "Gaji desember RUSLAN",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      16,
+      17
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0009",
+    "date": "2025-01-01",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      18,
+      19
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "6500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "6500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0010",
+    "date": "2025-01-01",
+    "description": "Gaji desember MARYAM",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      20,
+      21
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3250000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3250000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0011",
+    "date": "2025-01-01",
+    "description": "Gaji desember SALMA",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      22,
+      23
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "2750000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2750000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0012",
+    "date": "2025-01-01",
+    "description": "Gaji desember HANAN",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      24,
+      25
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "2750000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2750000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0013",
+    "date": "2025-01-01",
+    "description": "Gaji desember YUDI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      26,
+      27
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "2750000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2750000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0014",
+    "date": "2025-01-01",
+    "description": "Gaji desember ALDEN",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      28,
+      29
+    ],
+    "lines": [
+      {
+        "account_code": "5207",
+        "account_name": "Biaya Gaji",
+        "debit": "3000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "3000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0015",
+    "date": "2025-01-01",
+    "description": "BPJS Bulanan",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      30,
+      31
+    ],
+    "lines": [
+      {
+        "account_code": "5208",
+        "account_name": "Biaya BPJS Kesehatan",
+        "debit": "946896.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "946896.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0016",
+    "date": "2025-01-01",
+    "description": "Wifi Bulanan",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      32,
+      33
+    ],
+    "lines": [
+      {
+        "account_code": "5202",
+        "account_name": "Biaya Internet / Wifi",
+        "debit": "2800.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2800.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0017",
+    "date": "2025-01-01",
+    "description": "Wifi Bulanan",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      34,
+      35
+    ],
+    "lines": [
+      {
+        "account_code": "5202",
+        "account_name": "Biaya Internet / Wifi",
+        "debit": "316350.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "316350.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0018",
+    "date": "2025-01-01",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      36,
+      37
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0019",
+    "date": "2025-01-01",
+    "description": "Fee Candra - Trust Thaiba",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      38,
+      39
+    ],
+    "lines": [
+      {
+        "account_code": "5114",
+        "account_name": "#N/A",
+        "debit": "2000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0020",
+    "date": "2025-01-01",
+    "description": "Fee Pak Cocon - NRW",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      40,
+      41
+    ],
+    "lines": [
+      {
+        "account_code": "5114",
+        "account_name": "#N/A",
+        "debit": "1650000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "1650000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0021",
+    "date": "2025-01-02",
+    "description": "Pelunasan FMA Yogyakarta 11 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      42,
+      43
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "23000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "23000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0022",
+    "date": "2025-01-02",
+    "description": "DP Ke 3 Ika Defa TO 15 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      44,
+      45
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "50000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "50000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0023",
+    "date": "2025-01-02",
+    "description": "DP Ke 1 Jamaah Pak Gucik 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      46,
+      47
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "10000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "10000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0024",
+    "date": "2025-01-02",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      48,
+      49
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0025",
+    "date": "2025-01-02",
+    "description": "Payment Ticket Citilink 11 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      50,
+      51
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "250000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "250000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0026",
+    "date": "2025-01-02",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      52,
+      53
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0027",
+    "date": "2025-01-02",
+    "description": "Payment Ticket Citilink 11 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      54,
+      55
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "250000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "250000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0028",
+    "date": "2025-01-02",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      56,
+      57
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0029",
+    "date": "2025-01-02",
+    "description": "Payment Ticket Citilink 11 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      58,
+      59
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "250000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "250000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0030",
+    "date": "2025-01-02",
+    "description": "Tukar riyal 648.207SAR untuk NASEK 500.000SAR & Ops. Saudi 148.207SAR",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      60,
+      61
+    ],
+    "lines": [
+      {
+        "account_code": "5101",
+        "account_name": "Top Up LA NASEK, Handling, dan Ops. Saudi",
+        "debit": "1000000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "1000000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0031",
+    "date": "2025-01-03",
+    "description": "DP Ke 1 Jamaah Ust. Qowi 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      62,
+      63
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "10000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "10000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0032",
+    "date": "2025-01-03",
+    "description": "DP Ke 1 Jamaah UPT Sri Martini 5 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      64,
+      65
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "100000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "100000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0033",
+    "date": "2025-01-03",
+    "description": "DP Ke 3 MIW Salatiga TO 22 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      66,
+      67
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "500000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "500000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0034",
+    "date": "2025-01-04",
+    "description": "DP Ke 4 Ika Defa TO 15 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      68,
+      69
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "50000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "50000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0035",
+    "date": "2025-01-05",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      70,
+      71
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0036",
+    "date": "2025-01-05",
+    "description": "Bayar Guru Tahsin FMA",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      72,
+      73
+    ],
+    "lines": [
+      {
+        "account_code": "5213",
+        "account_name": "Biaya Guru Tahsin dan Tahfidz",
+        "debit": "6500000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "6500000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0037",
+    "date": "2025-01-06",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      74,
+      75
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0038",
+    "date": "2025-01-06",
+    "description": "Refund DP UPT Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      76,
+      77
+    ],
+    "lines": [
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "15000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "15000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0039",
+    "date": "2025-01-06",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      78,
+      79
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "6500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "6500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0040",
+    "date": "2025-01-06",
+    "description": "Handling CGK 22 Des 2024 UPT 7 Pax",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      80,
+      81
+    ],
+    "lines": [
+      {
+        "account_code": "5108",
+        "account_name": "Handling Indonesia",
+        "debit": "1015000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "1015000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0041",
+    "date": "2025-01-06",
+    "description": "DP Ke 2 Jamaah 6 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      82,
+      83
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "150000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "150000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0042",
+    "date": "2025-01-07",
+    "description": "Pelunasan Jamaah 6 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      84,
+      85
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "45300000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "45300000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0043",
+    "date": "2025-01-07",
+    "description": "Pelunasan Jamaah 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      86,
+      87
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "35000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "35000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0044",
+    "date": "2025-01-07",
+    "description": "DP Ke 5 Ika Defa TO 15 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      88,
+      89
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "50000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "50000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0045",
+    "date": "2025-01-08",
+    "description": "Pelunasan Ika Defa TO 15 Januari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      90,
+      91
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "50000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4107",
+        "account_name": "Pendapatan B2B (Agen) Umroh Januari",
+        "debit": "0.00",
+        "credit": "50000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0046",
+    "date": "2025-01-08",
+    "description": "masuk dari MARIYADI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      92,
+      93
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "6350000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4401",
+        "account_name": "Pendapatan Lain-lain",
+        "debit": "0.00",
+        "credit": "6350000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0047",
+    "date": "2025-01-08",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      94,
+      95
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0048",
+    "date": "2025-01-08",
+    "description": "Fee alvin 8 pax 11 november 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      96,
+      97
+    ],
+    "lines": [
+      {
+        "account_code": "5109",
+        "account_name": "Fee Jamaah",
+        "debit": "14400000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "14400000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0049",
+    "date": "2025-01-08",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      98,
+      99
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0050",
+    "date": "2025-01-08",
+    "description": "Ticket UPT 5 Feb & Ticket Kereta 11 Jan 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      100,
+      101
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "153187100.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "153187100.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0051",
+    "date": "2025-01-10",
+    "description": "DP Ke 2 Jamaah Pak Gucik 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      102,
+      103
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "10000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "10000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0052",
+    "date": "2025-01-10",
+    "description": "Tiket 18 januari jamaah wonosobo 3 pax KULMED JEDKUL",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      104,
+      105
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "46491120.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "46491120.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0053",
+    "date": "2025-01-10",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      106,
+      107
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "6500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "6500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0054",
+    "date": "2025-01-10",
+    "description": "Claim Asuransi",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      108,
+      109
+    ],
+    "lines": [
+      {
+        "account_code": "5106",
+        "account_name": "Asuransi",
+        "debit": "30000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "30000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0055",
+    "date": "2025-01-11",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      110,
+      111
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0056",
+    "date": "2025-01-11",
+    "description": "konsultan pajak FMA",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      112,
+      113
+    ],
+    "lines": [
+      {
+        "account_code": "5214",
+        "account_name": "Biaya Pajak FMA",
+        "debit": "5000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "5000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0057",
+    "date": "2025-01-11",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      114,
+      115
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0058",
+    "date": "2025-01-11",
+    "description": "Ticket 18 Januari 2025 FMA Wonosobo 3 PAX",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      116,
+      117
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "58918272.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "58918272.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0059",
+    "date": "2025-01-13",
+    "description": "DP Ke 2 SRI MARTINI Jamaah UPT 5 Feb 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      118,
+      119
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "100000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "100000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0060",
+    "date": "2025-01-13",
+    "description": "Pelunasan Jamaah (Almasah) 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      120,
+      121
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "113970.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "113970.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0061",
+    "date": "2025-01-13",
+    "description": "DP Ke 2 BABUSSALAM TO 11 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      122,
+      123
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "42500000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4108",
+        "account_name": "Pendapatan B2B (Agen) Umroh Februari",
+        "debit": "0.00",
+        "credit": "42500000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0062",
+    "date": "2025-01-14",
+    "description": "Pelunasan Jamaah (Almasah) 9 Maret 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      124,
+      125
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "113856030.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4209",
+        "account_name": "Pendapatan Jemaah Umroh Maret",
+        "debit": "0.00",
+        "credit": "113856030.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0063",
+    "date": "2025-01-14",
+    "description": "Pembayaran Haji Jamaah Kyai Usman Ali",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      126,
+      127
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "140000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4301",
+        "account_name": "Pendapatan Haji",
+        "debit": "0.00",
+        "credit": "140000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0064",
+    "date": "2025-01-14",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      128,
+      129
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0065",
+    "date": "2025-01-14",
+    "description": "Pemindahan Dana Haji",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      130,
+      131
+    ],
+    "lines": [
+      {
+        "account_code": "4301",
+        "account_name": "Pendapatan Haji",
+        "debit": "140000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "140000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0066",
+    "date": "2025-01-14",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      132,
+      133
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0067",
+    "date": "2025-01-14",
+    "description": "Hotel al haram h ali 15-18 jan",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      134,
+      135
+    ],
+    "lines": [
+      {
+        "account_code": "5111",
+        "account_name": "Biaya HPP Lain-lain",
+        "debit": "70159492.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "70159492.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0068",
+    "date": "2025-01-16",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      136,
+      137
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0069",
+    "date": "2025-01-16",
+    "description": "Ticket Citilink 15 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      138,
+      139
+    ],
+    "lines": [
+      {
+        "account_code": "5104",
+        "account_name": "Ticket Pesawat",
+        "debit": "57200000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "57200000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0070",
+    "date": "2025-01-17",
+    "description": "DP Ke 3 SRI MARTINI Jamaah UPT 5 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      140,
+      141
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "90000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "90000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0071",
+    "date": "2025-01-17",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      142,
+      143
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0072",
+    "date": "2025-01-17",
+    "description": "Pemindahan Dana Haji",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      144,
+      145
+    ],
+    "lines": [
+      {
+        "account_code": "4301",
+        "account_name": "Pendapatan Haji",
+        "debit": "20000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "20000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0073",
+    "date": "2025-01-17",
+    "description": "Biaya Admin BRI",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      146,
+      147
+    ],
+    "lines": [
+      {
+        "account_code": "5212",
+        "account_name": "Biaya Admin Bank, Pajak dan Bungan Bank",
+        "debit": "2500.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "2500.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0074",
+    "date": "2025-01-17",
+    "description": "Pemindahan Dana Haji",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      148,
+      149
+    ],
+    "lines": [
+      {
+        "account_code": "4301",
+        "account_name": "Pendapatan Haji",
+        "debit": "50000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "0.00",
+        "credit": "50000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0075",
+    "date": "2025-01-17",
+    "description": "DP Ke 3 SUKONO Jamaah 6 Februari 2025",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      150,
+      151
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "20000000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4208",
+        "account_name": "Pendapatan Jemaah Umroh Februari",
+        "debit": "0.00",
+        "credit": "20000000.00"
+      }
+    ]
+  },
+  {
+    "reference_id": "REF-0076",
+    "date": "2025-01-19",
+    "description": "BFST129901000207565MUHAMMAD NAS:CENAIDJA",
+    "status_referensi": "SIAP_REFERENSI",
+    "source_rows": [
+      152,
+      153
+    ],
+    "lines": [
+      {
+        "account_code": "1103",
+        "account_name": "Kas Bank BRI",
+        "debit": "880000.00",
+        "credit": "0.00"
+      },
+      {
+        "account_code": "4401",
+        "account_name": "Pendapatan Lain-lain",
+        "debit": "0.00",
+        "credit": "880000.00"
+      }
+    ]
+  }
+]

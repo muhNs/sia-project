@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const require = createRequire(import.meta.url);
+const root = new URL('../', import.meta.url);
+
+// Exercise the actual TypeScript API and shared Axios interceptors with an offline
+// HTTP adapter. No test framework or live provider credentials are required.
+function loadTypeScript(relativePath, dependencies) {
+  const filename = fileURLToPath(new URL(relativePath, root));
+  const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, esModuleInterop: true },
+  }).outputText;
+  const module = { exports: {} };
+  const wrapper = vm.runInThisContext(`(function(require, module, exports) {${compiled}\n})`, { filename });
+  wrapper((name) => {
+    if (Object.hasOwn(dependencies, name)) return dependencies[name];
+    if (name === 'axios') return require(name);
+    throw new Error(`Unexpected runtime dependency: ${name}`);
+  }, module, module.exports);
+  return module.exports;
+}
+
+const timestamp = '2026-11-30T02:00:00Z';
+function snapshot(overrides = {}) {
+  return {
+    thread_id: 'thread-123', title: 'Tagihan listrik', status: 'READY_FOR_REVIEW',
+    model_key: 'gemini', created_at: timestamp, updated_at: timestamp,
+    proposal_version: 3, can_approve: true,
+    messages: [{ role: 'user', content: 'Tagihan listrik Rp350.000' }, { role: 'assistant', content: 'Siap ditinjau.' }],
+    transactions: [{
+      transaction_id: 'tx-stable', description: 'Tagihan listrik', transaction_date: '2026-11-30', status: 'VALID',
+      lines: [
+        { account_code: '5001', account_name: 'Beban listrik', debit: '350000.00', credit: '0.00' },
+        { account_code: '1001', account_name: null, debit: '0.00', credit: '350000.00' },
+      ],
+      total_debit: '350000.00', total_credit: '350000.00', questions: [], issues: [], edit_issues: [],
+      candidates: {}, facts: {}, llm_origins: [{ model_key: 'gemini', node: 'parse_and_clarify' }],
+    }],
+    saved_journals: [], domain_question: null, closure_reason: null,
+    waiting_for: 'human_review', can_retry: false, model_usage: [], ...overrides,
+  };
+}
+
+function setup(respond) {
+  const calls = [];
+  const http = loadTypeScript('src/lib/http.ts', { '@/lib/env': { env: { apiBaseUrl: 'http://localhost:8000/api/v1' } } });
+  http.publicApi.defaults.adapter = async (config) => {
+    calls.push(config);
+    const data = await respond(config);
+    return { data, status: 200, statusText: 'OK', headers: {}, config };
+  };
+  const api = loadTypeScript('src/features/ai-agent/api/aiAssistant.api.ts', {
+    '@/lib/http': http,
+    '@/shared/config': { USE_MOCK_API: false },
+    '@/features/journals/api/journal.api': { createJournalDraftBatch: () => { throw new Error('Live approval must use the agent endpoint'); } },
+    '@/features/journals/journal.validation': { localToday: () => '2026-11-30' },
+  });
+  return { api, calls };
+}
+
+function payload(config) {
+  return JSON.parse(config.data);
+}
+
+test('model catalog and paginated history retain server metadata', async () => {
+  const { api, calls } = setup((config) => config.url === '/ai-agent/models'
+    ? { items: [{ model_key: 'gabungan', label: 'Gemini + GPT', kind: 'combination' }], default_model_key: null }
+    : { items: [snapshot()], page: 2, page_size: 10, total: 21 });
+  assert.deepEqual(await api.listAgentModels(), {
+    items: [{ modelKey: 'gabungan', label: 'Gemini + GPT', kind: 'combination' }], defaultModelKey: null,
+  });
+  const page = await api.listAgentThreads(undefined, 2, 10);
+  assert.equal(page.total, 21);
+  assert.equal(page.page, 2);
+  assert.equal(page.items[0].modelKey, 'gemini');
+  assert.deepEqual(calls[1].params, { page: 2, page_size: 10 });
+  assert.equal(calls[0].withCredentials, true);
+});
+
+test('creation sends only message/model_key and normalizes real snapshot fields', async () => {
+  const { api, calls } = setup(() => snapshot());
+  const first = await api.createAgentThread({ message: 'Tagihan listrik', modelKey: 'gemini' }, []);
+  const second = await api.getAgentThread('thread-123');
+  assert.deepEqual(payload(calls[0]), { message: 'Tagihan listrik', model_key: 'gemini' });
+  assert.equal(calls[0].headers.get('X-Requested-With'), 'XMLHttpRequest');
+  assert.equal(calls[0].withCredentials, true);
+  assert.equal(calls[0].timeout, 0);
+  assert.equal(first.transactions[0].status, 'READY_FOR_REVIEW');
+  assert.equal(first.transactions[0].sourceStatus, 'VALID');
+  assert.equal(first.transactions[0].lines[1].accountName, '1001');
+  assert.equal(first.messages[0].id, second.messages[0].id);
+  assert.equal(first.transactions[0].lines[0].clientId, second.transactions[0].lines[0].clientId);
+  await api.createAgentThread({ message: 'Tanpa pilihan' }, []);
+  assert.deepEqual(payload(calls[2]), { message: 'Tanpa pilihan' });
+});
+
+test('pending proposals preserve null totals, questions and 1-based validation issues', async () => {
+  const raw = snapshot({ status: 'NEEDS_CLARIFICATION', can_approve: false });
+  Object.assign(raw.transactions[0], {
+    status: 'NEEDS_CLARIFICATION', lines: [], total_debit: null, total_credit: null,
+    questions: ['Dibayar dari mana?', 'Bank apa?'],
+    edit_issues: [{ transaction_id: 'tx-stable', message: 'Akun tidak aktif', line_index: 2 }],
+  });
+  const { api } = setup(() => raw);
+  const result = await api.getAgentThread('thread-123');
+  assert.equal(result.transactions[0].totalDebit, null);
+  assert.equal(result.transactions[0].clarification.question, 'Dibayar dari mana?\nBank apa?');
+  assert.deepEqual(result.transactions[0].validationErrors, ['Baris 2: Akun tidak aktif']);
+});
+
+test('clarification targets stable IDs and domain clarification omits transaction_id', async () => {
+  const { api, calls } = setup(() => snapshot());
+  await api.actOnAgentThread('thread-123', { action: 'clarify', proposalVersion: 3, transactionId: 'tx-stable', answer: 'Bank BCA' }, []);
+  await api.actOnAgentThread('thread-123', { action: 'clarify', proposalVersion: 3, answer: 'Transaksi usaha' }, []);
+  assert.deepEqual(payload(calls[0]), { action: 'clarify', proposal_version: 3, transaction_id: 'tx-stable', answer: 'Bank BCA' });
+  assert.deepEqual(payload(calls[1]), { action: 'clarify', proposal_version: 3, answer: 'Transaksi usaha' });
+});
+
+test('edit nests changes and excludes response/editor-only fields', async () => {
+  const { api, calls } = setup(() => snapshot());
+  await api.actOnAgentThread('thread-123', {
+    action: 'edit', proposalVersion: 3, transactionId: 'tx-stable',
+    transaction: { description: 'Listrik kantor', transactionDate: '2026-11-30', lines: [
+      { clientId: 'editor-id', accountCode: '5001', accountName: 'Beban listrik', debit: 350000, credit: '' },
+      { clientId: 'other-id', accountCode: '1001', debit: '', credit: 350000 },
+    ] },
+  }, []);
+  assert.deepEqual(payload(calls[0]), {
+    action: 'edit', proposal_version: 3, transaction_id: 'tx-stable',
+    changes: { description: 'Listrik kantor', transaction_date: '2026-11-30', lines: [
+      { account_code: '5001', debit: '350000.00', credit: '0.00' },
+      { account_code: '1001', debit: '0.00', credit: '350000.00' },
+    ] },
+  });
+});
+
+test('approve/cancel contain only action and version; saved codes come from transaction_code', async () => {
+  const { api, calls } = setup(() => snapshot({ status: 'DRAFT_SAVED', can_approve: false,
+    saved_journals: [{ transaction_id: 'tx-stable', journal_id: 123, transaction_code: 'JU-123' }],
+  }));
+  const saved = await api.actOnAgentThread('thread-123', { action: 'approve', proposalVersion: 3, requestId: 'legacy-client-key' }, []);
+  await api.actOnAgentThread('thread-123', { action: 'cancel', proposalVersion: 3 }, []);
+  assert.deepEqual(payload(calls[0]), { action: 'approve', proposal_version: 3 });
+  assert.deepEqual(payload(calls[1]), { action: 'cancel', proposal_version: 3 });
+  assert.equal(saved.savedJournals[0].journalCode, 'JU-123');
+  assert.equal(saved.transactions[0].status, 'DRAFT_SAVED');
+});
+
+test('retry resumes checkpoint using retry=true with no body', async () => {
+  const { api, calls } = setup(() => snapshot());
+  await api.retryAgentThread('thread-123');
+  assert.equal(calls[0].url, '/ai-agent/threads/thread-123/actions');
+  assert.deepEqual(calls[0].params, { retry: true });
+  assert.equal(calls[0].data, undefined);
+  assert.equal(calls[0].headers.get('X-Requested-With'), 'XMLHttpRequest');
+});
+
+test('model switch uses PATCH and returns metadata without fabricating a version', async () => {
+  const { api, calls } = setup(() => ({ thread_id: 'thread-123', model_key: 'grok', updated_at: timestamp }));
+  assert.deepEqual(await api.updateAgentThreadModel('thread-123', 'grok'), {
+    threadId: 'thread-123', modelKey: 'grok', updatedAt: timestamp,
+  });
+  assert.equal(calls[0].method, 'patch');
+  assert.deepEqual(payload(calls[0]), { model_key: 'grok' });
+  assert.equal(calls[0].headers.get('X-Requested-With'), 'XMLHttpRequest');
+});
+
+test('service errors retain recovery context and provider 503 does not trigger auth refresh', async () => {
+  const axios = require('axios');
+  const { api, calls } = setup((config) => {
+    const response = { status: 503, data: { detail: 'Provider sibuk', code: 'provider_busy', thread_id: 'thread-123', snapshot: snapshot({ can_retry: true }) }, config };
+    throw new axios.AxiosError('Request failed', 'ERR_BAD_RESPONSE', config, undefined, response);
+  });
+  await assert.rejects(api.createAgentThread({ message: 'Tagihan listrik' }, []), (error) => {
+    const context = api.getAgentErrorContext(error);
+    assert.equal(error.message, 'Provider sibuk');
+    assert.equal(context.status, 503);
+    assert.equal(context.code, 'provider_busy');
+    assert.equal(context.threadId, 'thread-123');
+    assert.equal(context.snapshot.canRetry, true);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});
+
+test('FastAPI validation detail arrays remain readable and cancellation reaches Axios', async () => {
+  const axios = require('axios');
+  const { api, calls } = setup((config) => {
+    throw new axios.AxiosError('Invalid', 'ERR_BAD_REQUEST', config, undefined, {
+      status: 422, data: { detail: [{ msg: 'Minimal satu perubahan' }] }, config,
+    });
+  });
+  await assert.rejects(api.getAgentThread('thread-123'), { message: 'Minimal satu perubahan' });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(api.getAgentThread('thread-123', controller.signal), (error) => axios.isCancel(error));
+  assert.equal(calls.length, 1);
+});

@@ -1,5 +1,7 @@
 import { BookOpenCheck, FileDown, Info } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope';
+import { localDate } from '@/shared/money';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/features/auth/authContext';
 import { getApiErrorMessage } from '@/lib/http';
@@ -19,28 +21,28 @@ import { getLedgerFilterError } from '../ledger.validation';
 import type { LedgerFilters as LedgerFilterValue } from '../types/ledger.types';
 
 function getCurrentMonthRange() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const lastDay = String(new Date(year, now.getMonth() + 1, 0).getDate()).padStart(2, '0');
+  const today = localDate();
 
   return {
-    dateFrom: `${year}-${month}-01`,
-    dateTo: `${year}-${month}-${lastDay}`,
+    dateFrom: today.slice(0, 7) + '-01',
+    dateTo: today,
   };
 }
 
 export function LedgerPage() {
   const { user } = useAuth();
+  const { branchId } = useBranchScope();
   const [searchParams] = useSearchParams();
-  const { accounts, isLoading: accountLoading, error: accountError } = useLedgerAccounts();
+  const { accounts, isLoading: accountLoading, error: accountError } = useLedgerAccounts(branchId);
   const [filters, setFilters] = useState<LedgerFilterValue>(() => {
-    const accountCode = searchParams.get('accountCode') ?? '';
+    const urlBranch = searchParams.get('branchId');
+    const accountCode = !urlBranch || urlBranch === String(branchId) ? searchParams.get('accountCode') ?? '' : '';
     const asOf = searchParams.get('asOf') ?? '';
     const linkedFilters = { accountCode, dateFrom: `${asOf.slice(0, 7)}-01`, dateTo: asOf };
     const initial = getLedgerFilterError(linkedFilters) ? { accountCode: '', ...getCurrentMonthRange() } : linkedFilters;
     return {
       ...initial,
+      branchId,
       page: 1,
       pageSize: 25,
     };
@@ -51,7 +53,8 @@ export function LedgerPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
-  const exportPending = useRef(false);
+  const exportRequest = useRef<AbortController>(null);
+  useEffect(() => () => exportRequest.current?.abort(), []);
 
   const { data, isLoading, error } = useLedger(filters);
   const selectedAccount = accounts.find((account) => account.code === filters.accountCode);
@@ -60,25 +63,23 @@ export function LedgerPage() {
     && Boolean(selectedAccount && data) && !getLedgerFilterError(filters) && !isLoading;
 
   async function exportCsv() {
-    if (!canExport || exportPending.current) return;
+    if (!canExport || exportRequest.current) return;
     // The screen applies filters immediately. Snapshot them before awaiting the API.
     const appliedFilters = { ...filters };
-    exportPending.current = true;
+    const controller = new AbortController();
+    exportRequest.current = controller;
     setExporting(true);
     setExportError('');
     setExportNotice('');
     try {
-      const ledger = await getLedgerExport(appliedFilters);
-      if (ledger.entries.length === 0) {
-        setExportNotice('Tidak ada transaksi untuk diekspor');
-        return;
-      }
+      const ledger = await getLedgerExport(appliedFilters, controller.signal);
+      if (controller.signal.aborted) return;
       downloadCsv(ledgerToCsv(ledger), ledgerCsvFilename(ledger));
       setExportNotice(`${ledger.entries.length} transaksi akun ${ledger.account.code} diekspor untuk periode ${ledger.period.dateFrom} hingga ${ledger.period.dateTo}.`);
     } catch (requestError) {
-      setExportError(getApiErrorMessage(requestError, 'Gagal mengekspor buku besar. Silakan coba lagi.'));
+      if (!controller.signal.aborted) setExportError(getApiErrorMessage(requestError, 'Gagal mengekspor buku besar. Silakan coba lagi.'));
     } finally {
-      exportPending.current = false;
+      exportRequest.current = null;
       setExporting(false);
     }
   }
@@ -87,7 +88,7 @@ export function LedgerPage() {
     if (journalDetailId === null) return;
     const controller = new AbortController();
 
-    getJournal(journalDetailId, controller.signal)
+    getJournal(journalDetailId, controller.signal, branchId)
       .then((journal) => {
         if (!controller.signal.aborted) setJournalDetail(journal);
       })
@@ -99,7 +100,7 @@ export function LedgerPage() {
       });
 
     return () => controller.abort();
-  }, [journalDetailId]);
+  }, [journalDetailId, branchId]);
 
   function closeJournalDetail() {
     setJournalDetailId(null);

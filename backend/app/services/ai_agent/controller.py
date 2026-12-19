@@ -9,27 +9,29 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.database.models.user import User
-from app.database.session import get_db
-from app.middleware.authentication import authenticate
+from app.middleware.branch_scope import AccountantActor, DbSession
 from app.services.ai_agent.schemas import (
     AgentAction, AgentErrorResponse, CreateThreadRequest, ThreadListQuery, UpdateThreadModelRequest,
 )
 from app.services.ai_agent.service import AIAgentService, AgentServiceError
 
-DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(authenticate)]
 ThreadId = Annotated[UUID, Path(description="ID sesi AI Agent milik pengguna.")]
 T = TypeVar("T")
 
 
-def get_ai_agent_service(db: DbSession, actor: CurrentUser,
+def get_ai_agent_service(db: DbSession, actor: AccountantActor,
                          settings: Annotated[Settings, Depends(get_settings)]) -> AIAgentService:
     user_id = actor.id
+    branch_id = actor.branch_id
+    session_id = db.info.get("authenticated_session_id")
     engine = db.get_bind()
     # Authentication opened a read transaction. Release it before waiting on an LLM.
     db.rollback()
-    return AIAgentService(lambda: Session(engine, autoflush=False, expire_on_commit=False), user_id, settings)
+    def session_factory() -> Session:
+        return Session(engine, autoflush=False, expire_on_commit=False,
+                       info={"authenticated_session_id": session_id})
+
+    return AIAgentService(session_factory, user_id, branch_id, settings)
 
 
 AgentService = Annotated[AIAgentService, Depends(get_ai_agent_service)]

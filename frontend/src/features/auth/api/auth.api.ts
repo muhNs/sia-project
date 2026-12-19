@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { publicApi, refreshAuthSession } from '@/lib/http';
+import { invalidatePendingSessionRequests, publicApi, refreshAuthSession } from '@/lib/http';
 import type { User } from '../../users/types/user.types';
 import { USE_MOCK_API } from '../../../shared/config';
 import { readStore } from '../../../shared/mock/store';
@@ -10,6 +10,8 @@ interface AuthUserResponse {
   email: string;
   role: User['role'];
   status: boolean;
+  branchId: User['branchId'];
+  branch: User['branch'];
 }
 
 const SESSION_KEY = 'script-accounting-session-v1';
@@ -21,6 +23,8 @@ function toUser(user: AuthUserResponse): User {
     email: user.email,
     role: user.role,
     status: user.status ? 'ACTIVE' : 'INACTIVE',
+    branchId: user.branchId,
+    branch: user.branch,
     createdAt: '',
     updatedAt: '',
   };
@@ -53,6 +57,7 @@ export async function getSession(): Promise<User | null> {
 export async function login(email: string, password: string): Promise<User> {
   if (!USE_MOCK_API) {
     const response = await publicApi.post<AuthUserResponse>('/auth/login', { email, password });
+    invalidatePendingSessionRequests();
     return toUser(response.data);
   }
 
@@ -63,7 +68,10 @@ export async function login(email: string, password: string): Promise<User> {
   return user;
 }
 export async function logout(): Promise<void> {
-  if (!USE_MOCK_API) await publicApi.post('/auth/logout');
+  if (!USE_MOCK_API) {
+    invalidatePendingSessionRequests();
+    await publicApi.post('/auth/logout');
+  }
   else localStorage.removeItem(SESSION_KEY);
 }
 

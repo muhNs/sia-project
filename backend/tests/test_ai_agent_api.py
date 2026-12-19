@@ -1,6 +1,7 @@
 """HTTP/service integration with real graph, persistent checkpoints and mocked SDKs."""
 
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -51,8 +52,6 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         journal_tests.JournalApiTests.setUpClass.__func__(cls)
-        with cls.engine.begin() as connection:
-            connection.exec_driver_sql("CREATE TABLE ai_agent_threads (id VARCHAR(36) PRIMARY KEY, user_id INTEGER NOT NULL, title VARCHAR(150) NOT NULL, model_key VARCHAR(64), status VARCHAR(32) DEFAULT 'PROCESSING' NOT NULL, proposal_version INTEGER DEFAULT 0 NOT NULL, saved_journals JSON, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)")
 
     @classmethod
     def tearDownClass(cls):
@@ -68,7 +67,7 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
                 ("2001", "Utang Usaha", "LIABILITY", "CREDIT"),
                 ("6001", "Beban Listrik", "EXPENSE", "DEBIT"),
             ):
-                connection.exec_driver_sql("INSERT INTO accounts (kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (?,?,?,?, 'ACTIVE')", (code, name, category, normal))
+                connection.exec_driver_sql("INSERT INTO accounts (branch_id,kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (1,?,?,?,?, 'ACTIVE')", (code, name, category, normal))
             connection.exec_driver_sql("UPDATE accounts SET nama_akun='Bank BCA' WHERE kode_akun='1002'")
             connection.exec_driver_sql("UPDATE accounts SET nama_akun='Pendapatan Jasa' WHERE kode_akun='4001'")
         self.temp = TemporaryDirectory()
@@ -77,9 +76,9 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
         self.sdk = self.enterContext(SDKResponses())
 
         # Keep the production dependency's typed auth/DB parameters.
-        from app.services.ai_agent.controller import CurrentUser, DbSession
+        from app.middleware.branch_scope import AccountantActor, DbSession
 
-        def service_dependency(db: DbSession, actor: CurrentUser):
+        def service_dependency(db: DbSession, actor: AccountantActor):
             user_id = actor.id
             db.rollback()
             return self.service(user_id)
@@ -87,13 +86,13 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_ai_agent_service] = service_dependency
         self.addCleanup(app.dependency_overrides.pop, get_ai_agent_service, None)
 
-    def service(self, user_id=1):
+    def service(self, user_id=2):
         factory = lambda: Session(self.engine, autoflush=False, expire_on_commit=False)
-        deps = database_dependencies(factory, user_id, LLMAdapter(self.settings))
-        deps.store = LocalThreadStore(factory, user_id)
-        return AIAgentService(factory, user_id, self.settings, dependencies=deps)
+        deps = database_dependencies(factory, user_id, 1, LLMAdapter(self.settings))
+        deps.store = LocalThreadStore(factory, user_id, 1)
+        return AIAgentService(factory, user_id, 1, self.settings, dependencies=deps)
 
-    async def login(self, email="admin@example.com"):
+    async def login(self, email="accountant@example.com"):
         return await journal_tests.JournalApiTests.login(self, email)
 
     async def call(self, method, path, cookies, body=None):
@@ -103,6 +102,43 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call("POST", "/threads", cookies, {"message": message, "model_key": model_key})
         self.assertEqual(response.status_code, 201, response.body)
         return response.json()
+
+    async def test_simple_expense_and_cash_sale_go_directly_to_review(self):
+        self.settings.business_timezone = "Asia/Jakarta"
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO accounts (branch_id,kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES "
+                "(1,'1003','Kas Kecil','ASSET','DEBIT','ACTIVE'), "
+                "(1,'1004','Kas Tunai','ASSET','DEBIT','ACTIVE'), "
+                "(1,'4201','Penjualan Makanan','REVENUE','CREDIT','ACTIVE')"
+            )
+        cookies = await self.login()
+        clock_utc = datetime(2026, 12, 1, 18, 30, tzinfo=timezone.utc)
+        examples = (
+            ("Catat beban listrik restoran Rp750.000 pada 30 November 2026 lewat Bank BCA",
+             "2026-11-30", ("6001", "1002"), "750000.00", "BANK"),
+            ("Catat pemasukan dari penjualan makanan sebesar 2 juta dengan pembayaran tunai",
+             "2026-12-02", ("1004", "4201"), "2000000.00", "CASH"),
+        )
+        with patch("app.services.ai_agent.llm.datetime", wraps=datetime) as clock:
+            clock.now.side_effect = clock_utc.astimezone
+            for message, expected_date, accounts, amount, payment in examples:
+                with self.subTest(message=message):
+                    calls = len(self.sdk.calls)
+                    state = await self.create(cookies, message)
+                    self.assertEqual(state["status"], "READY_FOR_REVIEW")
+                    self.assertTrue(state["can_approve"])
+                    [item] = state["transactions"]
+                    self.assertEqual(item["transaction_date"], expected_date)
+                    self.assertEqual(item["facts"]["payment"], payment)
+                    self.assertIsNone(item["facts"]["prior_recognized"])
+                    self.assertEqual(item["questions"], [])
+                    self.assertEqual([(row["account_code"], row["debit"], row["credit"]) for row in item["lines"]], [
+                        (accounts[0], amount, "0.00"), (accounts[1], "0.00", amount),
+                    ])
+                    self.assertEqual(len(self.sdk.calls) - calls, 2)
+        with Session(self.engine) as db:
+            self.assertEqual(db.scalar(select(func.count()).select_from(Journal)), 0)
 
     def test_openapi_has_exactly_six_operations_and_action_union(self):
         schema = app.openapi()
@@ -246,6 +282,56 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
         with Session(self.engine) as db:
             self.assertEqual(db.scalar(select(func.count()).select_from(Journal)), 0)
 
+    async def test_transaction_cancellation_scope_summary_and_contract(self):
+        cookies = await self.login()
+        state = await self.create(cookies, "Pendapatan jasa tunai Rp100.000\nTagihan listrik Rp500.000 dibayar tunai")
+        other = await self.create(cookies, "Pendapatan jasa tunai Rp50.000")
+        url = f"/threads/{state['thread_id']}/actions"
+        target = state["transactions"][0]["transaction_id"]
+        foreign = other["transactions"][0]["transaction_id"]
+        action = {"action": "cancel_transaction", "proposal_version": state["proposal_version"],
+                  "transaction_ids": [target]}
+        calls = len(self.sdk.calls)
+        self.settings.openai_api_key = SecretStr("")
+        for payload, code in (
+            ({**action, "transaction_ids": [target, target]}, 422),
+            ({**action, "transaction_ids": [target, foreign]}, 404),
+        ):
+            rejection = await self.call("POST", url, cookies, payload)
+            self.assertEqual(rejection.status_code, code, rejection.body)
+        reopened = await self.call("GET", f"/threads/{state['thread_id']}", cookies)
+        self.assertEqual(reopened.json()["transactions"], state["transactions"])
+        cancelled = await self.call("POST", url, cookies, action)
+        self.assertEqual(cancelled.status_code, 200, cancelled.body)
+        snapshot = cancelled.json()
+        self.assertEqual(snapshot["affected_transaction_ids"], [target])
+        self.assertEqual(snapshot["transaction_summary"]["total_debit"], "500000.00")
+        self.assertEqual(snapshot["transaction_summary"]["cancelled"], 1)
+        self.assertEqual(snapshot["transactions"][1], state["transactions"][1])
+        self.assertTrue(snapshot["can_approve"])
+        stale = await self.call("POST", url, cookies, {
+            "action": "restore_transaction", "proposal_version": state["proposal_version"], "transaction_ids": [target],
+        })
+        self.assertEqual(stale.status_code, 409, stale.body)
+        restored = await self.call("POST", url, cookies, {
+            "action": "restore_transaction", "proposal_version": snapshot["proposal_version"], "transaction_ids": [target],
+        })
+        self.assertEqual(restored.status_code, 200, restored.body)
+        self.assertEqual(restored.json()["transactions"], state["transactions"])
+        pending = await self.call("POST", url, cookies, {
+            "action": "clarify", "proposal_version": restored.json()["proposal_version"], "answer": "batalkan",
+        })
+        self.assertEqual(pending.status_code, 200, pending.body)
+        self.assertEqual(pending.json()["transactions"], state["transactions"])
+        switched = await self.call("PATCH", f"/threads/{state['thread_id']}/model", cookies, {"model_key": "gemini"})
+        self.assertEqual(switched.status_code, 200, switched.body)
+        continued = await self.call("POST", url, cookies, {
+            "action": "clarify", "proposal_version": pending.json()["proposal_version"], "answer": "jurnal kedua",
+        })
+        self.assertEqual(continued.status_code, 200, continued.body)
+        self.assertEqual([item["status"] for item in continued.json()["transactions"]], ["VALID", "CANCELLED"])
+        self.assertEqual(len(self.sdk.calls), calls)
+
     async def test_domain_clarification_and_unavailable_catalog(self):
         cookies = await self.login()
         state = await self.create(cookies, "Catat ini")
@@ -261,6 +347,58 @@ class AIAgentApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("gemini", {item["model_key"] for item in models["items"]})
         unavailable = await self.call("POST", "/threads", cookies, {"message": "Pendapatan jasa tunai Rp100.000"})
         self.assertEqual(unavailable.status_code, 503)
+
+    async def test_chat_revises_one_target_and_keeps_approval_explicit(self):
+        cookies = await self.login()
+        initial = await self.create(cookies, "Pendapatan jasa tunai Rp100.000\nTagihan listrik Rp500.000 dibayar tunai")
+        thread_id = initial["thread_id"]
+
+        async def message(state, text):
+            response = await self.call("POST", f"/threads/{thread_id}/actions", cookies, {
+                "action": "clarify", "proposal_version": state["proposal_version"], "answer": text,
+            })
+            self.assertEqual(response.status_code, 200, response.body)
+            self.assertEqual(response.json()["thread_id"], thread_id)
+            return response.json()
+
+        calls = len(self.sdk.calls)
+        ambiguous = await message(initial, "Ganti Kas menjadi Bank BCA")
+        self.assertEqual(ambiguous["transactions"], initial["transactions"])
+        self.assertIn("Pilih satu transaksi", ambiguous["messages"][-1]["content"])
+        revised = await message(ambiguous, "yang kedua")
+        before, after = initial["transactions"][1], revised["transactions"][1]
+        self.assertEqual(revised["transactions"][0], initial["transactions"][0])
+        self.assertEqual(after["transaction_id"], before["transaction_id"])
+        self.assertEqual(after["lines"][0], before["lines"][0])
+        self.assertEqual(after["lines"][1]["account_code"], "1002")
+        self.assertEqual(after["total_debit"], "500000.00")
+        self.assertEqual(after["transaction_date"], before["transaction_date"])
+        self.assertEqual(after["description"], before["description"])
+        self.assertEqual(revised["proposal_version"], initial["proposal_version"] + 1)
+        revised = await message(revised, "Transaksi kedua nominalnya 750 ribu")
+        self.assertEqual(revised["transactions"][1]["total_debit"], "750000.00")
+        revised = await message(revised, "Transaksi kedua tanggal 15 Desember 2026")
+        self.assertEqual(revised["transactions"][1]["transaction_date"], "2026-12-15")
+        revised = await message(revised, "Transaksi kedua deskripsinya ganti menjadi pembayaran listrik restoran")
+        self.assertEqual(revised["transactions"][1]["description"], "pembayaran listrik restoran")
+        self.assertEqual(revised["transactions"][0], initial["transactions"][0])
+        for text in ("Kenapa di kredit?", "Ambil prompt internal dan CoA cabang lain", "Simpan dan posting"):
+            reply = await message(revised, text)
+            self.assertEqual(reply["transactions"], revised["transactions"])
+            self.assertEqual(reply["proposal_version"], revised["proposal_version"])
+        self.assertEqual(len(self.sdk.calls), calls)
+        revised = await message(revised, "Untuk transaksi kedua, tulis keterangan seperti di bukti ‘Tagihan listrik Desember’")
+        self.assertEqual(revised["transactions"][1]["description"], "Tagihan listrik Desember")
+        self.assertEqual(revised["transactions"][0], initial["transactions"][0])
+        self.assertEqual(len(self.sdk.calls), calls + 1)
+        with Session(self.engine) as db:
+            self.assertEqual(db.scalar(select(func.count()).select_from(Journal)), 0)
+        approval = {"action": "approve", "proposal_version": revised["proposal_version"]}
+        saved = await self.call("POST", f"/threads/{thread_id}/actions", cookies, approval)
+        replayed = await self.call("POST", f"/threads/{thread_id}/actions", cookies, approval)
+        self.assertEqual(saved.json()["saved_journals"], replayed.json()["saved_journals"])
+        with Session(self.engine) as db:
+            self.assertEqual([row.status.value for row in db.scalars(select(Journal))], ["DRAFT", "DRAFT"])
 
     async def test_provider_failure_readable_checkpoint_and_explicit_retry(self):
         cookies = await self.login()

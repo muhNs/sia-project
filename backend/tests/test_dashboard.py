@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from app.core.config import DashboardAccountGroup, get_settings
 from app.core.security import hash_password
 from app.database.base import Base
 from app.database.models.account import Account
+from app.database.models.branch import Branch
 from app.database.models.ai_agent_thread import AIAgentThread
 from app.database.models.auth_session import AuthSession
 from app.database.models.enums import JournalStatus, JournalType, UserRole
@@ -25,6 +27,7 @@ from app.middleware.authentication import authenticate
 from app.services.dashboard.service import _calendar
 from app.services.reports import service as reports
 from tests.test_reports import BROWSER_HEADERS
+from tests.branch_fixtures import account_id, create_sqlite_schema
 
 
 DASHBOARD = "/api/v1/dashboard"
@@ -41,19 +44,11 @@ class DashboardApiTests(TestCase):
         self.addCleanup(self.engine.dispose)
         models = (User, AuthSession, Account, Journal, JournalDetail, AIAgentThread)
         if self.engine.dialect.name == "mysql":
-            tables = [model.__table__ for model in models]
+            tables = [model.__table__ for model in (Branch, *models)]
             Base.metadata.create_all(self.engine, tables=tables)
             self.addCleanup(Base.metadata.drop_all, self.engine, tables=tables)
         else:
-            with self.engine.begin() as connection:
-                for model in models:
-                    ddl = str(CreateTable(model.__table__).compile(dialect=connection.dialect))
-                    ddl = ddl.replace("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP")
-                    if model is AuthSession:
-                        ddl = ddl.replace("id BIGINT", "id INTEGER")
-                    connection.exec_driver_sql(ddl)
-                    for index in model.__table__.indexes:
-                        connection.execute(CreateIndex(index))
+            create_sqlite_schema(self.engine, *models)
 
         def isolated_db():
             with Session(self.engine, autoflush=False, expire_on_commit=False) as db:
@@ -63,19 +58,27 @@ class DashboardApiTests(TestCase):
         self.enterContext(patch("app.services.dashboard.service.business_date", return_value=date(2026, 12, 14)))
         settings = get_settings()
         self.enterContext(patch.object(settings, "business_name", "Perusahaan Contoh"))
-        self.enterContext(patch.object(settings, "dashboard_coverage_start", date(2026, 9, 1)))
-        self.enterContext(patch.object(settings, "dashboard_cash_account_codes", ["1101", "1102"]))
-        self.enterContext(patch.object(settings, "dashboard_account_groups", {
-            "4101": DashboardAccountGroup(category="REVENUE", code="PENJUALAN_PRODUK", label="Penjualan Produk"),
-            "4102": DashboardAccountGroup(category="REVENUE", code="JASA_LAYANAN", label="Jasa Layanan"),
-            "1301": DashboardAccountGroup(category="ASSET", code="PERSEDIAAN", label="Persediaan"),
-        }))
+        fixture_config = {
+            "dashboard_coverage_start": "2026-09-01",
+            "dashboard_cash_account_codes": ["1101", "1102"],
+            "dashboard_account_groups": {
+                "4101": {"category": "REVENUE", "code": "PENJUALAN_PRODUK", "label": "Penjualan Produk"},
+                "4102": {"category": "REVENUE", "code": "JASA_LAYANAN", "label": "Jasa Layanan"},
+                "1301": {"category": "ASSET", "code": "PERSEDIAAN", "label": "Persediaan"},
+            },
+        }
         self.client = self.enterContext(TestClient(app, base_url="https://testserver"))
-        self.actor = SimpleNamespace(id=1, role=UserRole.ACCOUNTANT, status=True)
+        self.actor = SimpleNamespace(id=1, branch_id=1, role=UserRole.ACCOUNTANT, status=True)
         with Session(self.engine) as db:
+            branch = db.get(Branch, 1)
+            if branch is None:
+                branch = Branch(id=1, name="Test Branch", code="TEST")
+                db.add(branch)
+                db.flush()
+            branch.accounting_config = fixture_config
             db.add_all([
                 User(id=1, nama="Akuntan", email="dashboard@example.com", password_hash="fixture",
-                     role=UserRole.ACCOUNTANT, status=True),
+                     role=UserRole.ACCOUNTANT, branch_id=1, status=True),
                 User(id=2, nama="Admin", email="dashboard-admin@example.com", password_hash="fixture",
                      role=UserRole.ADMIN, status=True),
             ])
@@ -86,13 +89,13 @@ class DashboardApiTests(TestCase):
                 ("1301", "Persediaan", "ASSET", "ASET_LANCAR", "DEBIT"),
                 ("3101", "Modal", "EQUITY", "MODAL", "CREDIT"),
                 ("4101", "Penjualan Produk", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
-                ("4102", "Pendapatan Jasa", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
+                ("4102", "Pendapatan Jasa", "REVENUE", "PENGHASILAN_LAIN", "CREDIT"),
                 ("4201", "Potongan", "REVENUE", "PENGHASILAN_OPERASIONAL_LAIN", "DEBIT"),
                 ("5101", "Harga Pokok Penjualan", "EXPENSE", "HPP", "DEBIT"),
                 ("6101", "Beban Administrasi", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
                 ("6201", "Beban Belum Dipetakan", "EXPENSE", None, "DEBIT"),
             ):
-                db.add(Account(kode_akun=code, nama_akun=name, kategori_akun=category, subkategori_akun=group,
+                db.add(Account(branch_id=1, kode_akun=code, nama_akun=name, kategori_akun=category, report_group=group,
                                saldo_normal=normal, status="INACTIVE" if code == "1102" else "ACTIVE"))
             db.commit()
         self.sequence = 0
@@ -100,10 +103,10 @@ class DashboardApiTests(TestCase):
     def journal(self, day, lines, *, kind=JournalType.GENERAL, status=JournalStatus.POSTED):
         self.sequence += 1
         with Session(self.engine) as db:
-            journal = Journal(nomor_jurnal=f"DASH-{self.sequence}", tanggal=date.fromisoformat(day),
+            journal = Journal(branch_id=1, nomor_jurnal=f"DASH-{self.sequence}", tanggal=date.fromisoformat(day),
                               deskripsi=f"Jurnal {self.sequence}", jenis_jurnal=kind, status=status, created_by=1)
             journal.details = [
-                JournalDetail(line_no=index, kode_akun=code, debit=Decimal(debit), kredit=Decimal(credit))
+                JournalDetail(line_no=index, account_id=account_id(db, code), branch_id=1, debit=Decimal(debit), kredit=Decimal(credit))
                 for index, (code, debit, credit) in enumerate(lines, 1)
             ]
             db.add(journal)
@@ -111,6 +114,20 @@ class DashboardApiTests(TestCase):
             journal_id = journal.id
             db.commit()
             return journal_id
+
+    @contextmanager
+    def branch_config(self, **updates):
+        with Session(self.engine) as db:
+            branch = db.get(Branch, 1)
+            original = branch.accounting_config
+            branch.accounting_config = {**original, **updates}
+            db.commit()
+        try:
+            yield
+        finally:
+            with Session(self.engine) as db:
+                db.get(Branch, 1).accounting_config = original
+                db.commit()
 
     def base_journals(self):
         self.journal("2026-09-01", [("1101", "20000", "0"), ("1102", "30000", "0"),
@@ -142,6 +159,15 @@ class DashboardApiTests(TestCase):
                          ["125000.00", "75000.00", "50000.00", "135000.00"])
         self.assertEqual([kpis[key]["value"] for key in ("totalRevenue", "totalExpenses", "netProfit")],
                          [profit_loss[key] for key in ("totalRevenue", "totalExpenses", "profit")])
+        report_groups = {
+            f"{row['category']}.{row['reportGroup']}": row["amount"]
+            for row in profit_loss["subtotals"] if Decimal(row["amount"])
+        }
+        chart_groups = {
+            row["id"]: row["amount"] for widget in ("expenseComposition", "revenueBreakdown")
+            for row in dashboard[widget]["items"]
+        }
+        self.assertEqual(chart_groups, report_groups)
         cash_assets = sum(Decimal(row["amount"]) for row in balance["assets"] if row["accountCode"] in {"1101", "1102"})
         self.assertEqual(Decimal(kpis["cashBalance"]["value"]), cash_assets)
         self.assertEqual((balance["totalAssets"], balance["totalEquity"]), ("160000.00", "160000.00"))
@@ -188,25 +214,25 @@ class DashboardApiTests(TestCase):
         self.assertFalse(filters["branchFilterEnabled"])
         options = {item["id"]: item["appliesTo"] for item in filters["categories"]}
         self.assertEqual(options["EXPENSE.HPP"], ["expenseComposition", "recentTransactions"])
-        self.assertEqual(options["ASSET.PERSEDIAAN"], ["recentTransactions"])
+        self.assertEqual(options["ASSET.ASET_LANCAR"], ["recentTransactions"])
         dashboard = self.read(params={**OCTOBER, "categoryId": "EXPENSE.HPP"})
         self.assertEqual(dashboard["expenseComposition"]["selectedGroupId"], "EXPENSE.HPP")
         self.assertEqual(dashboard["revenueBreakdown"]["selectedGroupId"], None)
         self.assertEqual(dashboard["kpis"]["totalRevenue"]["value"], "125000.00")
         [sale] = dashboard["recentTransactions"]["items"]
-        self.assertEqual(sale["categories"], ["EXPENSE.HPP", "REVENUE.PENJUALAN_PRODUK"])
+        self.assertEqual(sale["categories"], ["EXPENSE.HPP", "REVENUE.PENJUALAN_BERSIH"])
         self.assertEqual(sale["journalId"], self.sale)
         limited = self.read(params={**OCTOBER, "transactionLimit": 1})
         self.assertEqual(limited["metadata"]["transactionMatchCount"], 4)
         self.assertEqual([row["journalId"] for row in limited["recentTransactions"]["items"]], [self.credit])
         inventory = self.journal("2026-10-10", [("1301", "20", "0"), ("1101", "0", "20")])
-        asset = self.read(params={**OCTOBER, "categoryId": "ASSET.PERSEDIAAN"})
+        asset = self.read(params={**OCTOBER, "categoryId": "ASSET.ASET_LANCAR"})
         self.assertEqual([row["journalId"] for row in asset["recentTransactions"]["items"]], [inventory])
 
     def test_invalid_cash_mapping_leaves_other_widgets_available(self):
         self.base_journals()
         for codes in ([], ["1101", "1101"], ["3101"], ["unknown"]):
-            with self.subTest(codes=codes), patch.object(get_settings(), "dashboard_cash_account_codes", codes):
+            with self.subTest(codes=codes), self.branch_config(dashboard_cash_account_codes=codes):
                 dashboard = self.read(params=OCTOBER)
                 self.assertEqual(dashboard["kpis"]["cashBalance"]["status"], "MISSING_MAPPING")
                 self.assertEqual(dashboard["cashFlow"]["points"][-1]["reasonCode"], "CASH_MAPPING_REQUIRED")
@@ -223,16 +249,16 @@ class DashboardApiTests(TestCase):
         breakdown = dashboard["revenueBreakdown"]
         self.assertEqual(breakdown["renderMode"], "SIGNED_BAR")
         self.assertEqual(breakdown["totalAmount"], "124999.99")
-        self.assertEqual(breakdown["items"][-1]["amount"], "-0.01")
+        self.assertEqual({row["id"]: row["amount"] for row in breakdown["items"]}["REVENUE.PENGHASILAN_OPERASIONAL_LAIN"], "-0.01")
         self.assertTrue(all(row["sharePct"] is None for row in breakdown["items"]))
         self.assertEqual(dashboard["metadata"]["unmappedAccountCounts"], {"revenue": 0, "expenses": 1})
         [transaction] = dashboard["recentTransactions"]["items"]
-        self.assertEqual(transaction["categories"], [])
+        self.assertEqual(transaction["categories"], ["EXPENSE.BELUM_DIPETAKAN"])
         self.assertEqual(dashboard["expenseComposition"]["totalAmount"], "75000.01")
         self.assertEqual(dashboard["kpis"]["cashBalance"]["value"], "134999.98")
 
     def test_partial_and_unverified_coverage(self):
-        with patch.object(get_settings(), "dashboard_coverage_start", None):
+        with self.branch_config(dashboard_coverage_start=None):
             empty = self.read(params=OCTOBER)
             self.assertEqual(empty["metadata"]["coverageSource"], "UNKNOWN")
             self.assertIsNone(empty["kpis"]["netProfit"]["value"])
@@ -276,7 +302,7 @@ class DashboardApiTests(TestCase):
         self.assertEqual(self.client.get(f"{DASHBOARD}/filters").status_code, 401)
         with patch.object(self.actor, "role", SimpleNamespace(value="VIEWER")):
             self.assertEqual(self.response().status_code, 403)
-        for params in ({"period": "2026-1"}, {"period": "2027-01"}, {"period": "0000-01"}, {"branchId": "1"},
+        for params in ({"period": "2026-1"}, {"period": "2027-01"}, {"period": "0000-01"}, {"branchId": "0"},
                        {"categoryId": "UNKNOWN"}, {"transactionLimit": 21}, {"transactionLimit": 0}):
             with self.subTest(params=params):
                 self.assertEqual(self.response(params=params).status_code, 422)
@@ -285,9 +311,9 @@ class DashboardApiTests(TestCase):
         self.assertEqual(self.read()["recentAiActivity"]["status"], "NO_DATA")
         event_time = datetime(2026, 12, 14, 10, 15)
         with Session(self.engine) as db:
-            db.add_all([AIAgentThread(id="owned", user_id=1, title="Fixture private text", status="DRAFT_SAVED",
+            db.add_all([AIAgentThread(branch_id=1, id="owned", user_id=1, title="Fixture private text", status="DRAFT_SAVED",
                                      updated_at=event_time),
-                        AIAgentThread(id="other", user_id=2, title="Other", status="READY_FOR_REVIEW",
+                        AIAgentThread(branch_id=1, id="other", user_id=2, title="Other", status="READY_FOR_REVIEW",
                                      updated_at=event_time)])
             db.commit()
         [item] = self.read(params=OCTOBER)["recentAiActivity"]["items"]
@@ -296,7 +322,8 @@ class DashboardApiTests(TestCase):
         self.assertEqual(datetime.fromisoformat(item["occurredAt"]), event_time.replace(tzinfo=UTC))
         self.assertNotIn("Fixture private text", item["title"])
         with patch.object(self.actor, "id", 2), patch.object(self.actor, "role", UserRole.ADMIN):
-            self.assertEqual([item["threadId"] for item in self.read()["recentAiActivity"]["items"]], ["other"])
+            self.assertEqual(self.response().status_code, 422)
+            self.assertEqual(self.read(params={"branchId": "1"})["recentAiActivity"]["items"], [])
         with Session(self.engine) as db:
             db.get(User, 1).password_hash = hash_password("Dashboard-fixture-1")
             db.commit()
@@ -315,8 +342,8 @@ class DashboardApiTests(TestCase):
         amount = "99999999999999999.99"
         self.journal("2026-10-04", [("1101", amount, "0"), ("4101", "0", amount)])
 
-        def post_during_read(db, query):
-            result = original(db, query)
+        def post_during_read(db, query, branch):
+            result = original(db, query, branch)
             self.journal("2026-10-05", [("1102", "0.01", "0"), ("4101", "0", "0.01")])
             return result
 

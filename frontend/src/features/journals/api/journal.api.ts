@@ -1,9 +1,10 @@
 import { publicApi } from '@/lib/http';
-import { csvDocument, csvTextCell } from '@/shared/csv';
+import { csvCell, csvDocument, csvTextCell } from '@/shared/csv';
 import { USE_MOCK_API } from '@/shared/config';
 import { readStore, transactStore } from '@/shared/mock/store';
 import type { MockDatabase, StoredJournal } from '@/shared/mock/store';
-import { fromMinor, toMinor } from '@/shared/money';
+import { minorToDecimal, decimalToMinor, fromMinor, toMinor } from '@/shared/money';
+import { getAccountOptions } from '@/shared/api/accounts';
 import { requireMockUser } from '@/features/auth/api/auth.api';
 import { validateJournal } from '../journal.validation';
 import type {
@@ -20,7 +21,6 @@ import type {
 } from '../types/journal.types';
 
 const JOURNALS_ENDPOINT = '/journals';
-const ACCOUNT_OPTIONS_ENDPOINT = '/coa/options';
 
 interface JournalLineApiResponse {
   id: number;
@@ -31,6 +31,8 @@ interface JournalLineApiResponse {
 }
 
 interface JournalApiResponse {
+  branchId: number;
+  branch: NonNullable<Journal['branch']>;
   id: number;
   transactionCode: string;
   transactionDate: string;
@@ -52,16 +54,9 @@ interface JournalPageApiResponse {
   postedCount: number;
 }
 
-interface AccountOptionApiResponse {
-  accountCode: string;
-  accountName: string;
-  category: AccountOption['group'];
-  normalBalance: AccountOption['normalBalance'];
-  status: AccountOption['status'];
-}
 
 interface JournalDraftApiPayload {
-  transactionCode: string;
+  transactionCode?: string;
   transactionDate: string;
   description: string;
   lines: Array<{ accountCode: string; debit: string; credit: string }>;
@@ -75,45 +70,30 @@ interface CreateJournalBatchApiRequest {
   proposalVersion?: number;
 }
 
-function decimalToNumber(value: string): number {
-  return fromMinor(toMinor(value));
-}
-
-function numberToDecimal(value: number): string {
-  const minor = toMinor(value);
-  const whole = Math.floor(minor / 100);
-  const decimals = String(minor % 100).padStart(2, '0');
-  return `${whole}.${decimals}`;
-}
 
 function fromApiJournal(journal: JournalApiResponse): Journal {
   return {
     ...journal,
-    lines: journal.lines.map(line => ({
-      id: line.id,
-      accountCode: line.accountCode,
-      accountName: line.accountName,
-      debit: decimalToNumber(line.debit),
-      credit: decimalToNumber(line.credit),
-    })),
+    lines: journal.lines,
   };
 }
 
 function toApiDraft(input: JournalDraftPayload): JournalDraftApiPayload {
   return {
-    transactionCode: input.transactionCode.trim(),
+    transactionCode: input.transactionCode.trim() || undefined,
     transactionDate: input.transactionDate,
     description: input.description.trim(),
     lines: input.lines.map(line => ({
       accountCode: line.accountCode,
-      debit: numberToDecimal(line.debit),
-      credit: numberToDecimal(line.credit),
+      debit: minorToDecimal(decimalToMinor(line.debit)),
+      credit: minorToDecimal(decimalToMinor(line.credit)),
     })),
   };
 }
 
 function toApiParams(query: JournalListQuery) {
   return {
+    branchId: query.branchId,
     search: query.search.trim() || undefined,
     date_from: query.dateFrom || undefined,
     date_to: query.dateTo || undefined,
@@ -186,22 +166,10 @@ export function filterJournals(journals: Journal[], query: JournalListQuery): Jo
 export async function getJournalAccountOptions(
   includeInactive = false,
   signal?: AbortSignal,
+  branchId?: number,
 ): Promise<AccountOption[]> {
   if (!USE_MOCK_API) {
-    const statuses: AccountOption['status'][] = includeInactive ? ['ACTIVE', 'INACTIVE'] : ['ACTIVE'];
-    const responses = await Promise.all(statuses.map(status =>
-      publicApi.get<AccountOptionApiResponse[]>(ACCOUNT_OPTIONS_ENDPOINT, {
-        params: { status },
-        signal,
-      }),
-    ));
-    return responses.flatMap(response => response.data).map(account => ({
-      code: account.accountCode,
-      name: account.accountName,
-      group: account.category,
-      normalBalance: account.normalBalance,
-      status: account.status,
-    })).sort((a, b) => a.code.localeCompare(b.code));
+    return getAccountOptions(includeInactive, branchId, signal);
   }
 
   const accounts = mockAccountOptions(readStore());
@@ -245,9 +213,9 @@ export async function getJournals(
   };
 }
 
-export async function getJournal(id: number, signal?: AbortSignal): Promise<Journal> {
+export async function getJournal(id: number, signal?: AbortSignal, branchId?: number): Promise<Journal> {
   if (!USE_MOCK_API) {
-    const response = await publicApi.get<JournalApiResponse>(`${JOURNALS_ENDPOINT}/${id}`, { signal });
+    const response = await publicApi.get<JournalApiResponse>(`${JOURNALS_ENDPOINT}/${id}`, { signal, params: { branchId } });
     return fromApiJournal(response.data);
   }
   signal?.throwIfAborted();
@@ -265,7 +233,7 @@ function validate(input: JournalDraftPayload, db: MockDatabase) {
 
 function ensureRole() {
   const actor = requireMockUser();
-  if (actor.role !== 'ADMIN' && actor.role !== 'ACCOUNTANT') {
+  if (actor.role !== 'ACCOUNTANT') {
     throw new Error('Role tidak dapat mengelola jurnal.');
   }
   return actor;
@@ -276,8 +244,8 @@ function editable(db: MockDatabase, id: number) {
   const journal = db.journals.find(item => item.id === id);
   if (!journal) throw new Error('Jurnal tidak ditemukan.');
   if (journal.status !== 'DRAFT') throw new Error('Jurnal POSTED terkunci dari perubahan biasa.');
-  if (actor.role !== 'ADMIN' && actor.id !== journal.createdBy) {
-    throw new Error('Hanya pembuat jurnal atau Admin dapat mengelola jurnal ini.');
+  if (actor.id !== journal.createdBy || journal.type !== 'GENERAL') {
+    throw new Error('Hanya pembuat jurnal umum dapat mengelola draft ini.');
   }
   return journal;
 }
@@ -418,7 +386,8 @@ export async function postJournal(id: number): Promise<Journal> {
 }
 
 export function journalsToCsv(journals: Journal[]): string {
-  const rows: unknown[][] = [[
+  const hasBranches = journals.some((journal) => journal.branch);
+  const rows: string[][] = [[
     'Tanggal',
     'Kode Transaksi',
     'Deskripsi',
@@ -429,30 +398,33 @@ export function journalsToCsv(journals: Journal[]): string {
     'Nama Akun',
     'Debit',
     'Kredit',
-  ]];
+    ...(hasBranches ? ['Cabang'] : []),
+  ].map(csvCell)];
   for (const journal of journals) {
     for (const line of journal.lines) {
       rows.push([
-        journal.transactionDate,
-        journal.transactionCode,
-        journal.description,
-        journal.type,
-        journal.status,
-        journal.source,
-        line.accountCode,
-        line.accountName,
-        numberToDecimal(line.debit),
-        numberToDecimal(line.credit),
+        csvTextCell(journal.transactionDate),
+        csvTextCell(journal.transactionCode, true),
+        csvTextCell(journal.description),
+        csvTextCell(journal.type),
+        csvTextCell(journal.status),
+        csvTextCell(journal.source),
+        csvTextCell(line.accountCode, true),
+        csvTextCell(line.accountName),
+        csvCell(minorToDecimal(decimalToMinor(line.debit))),
+        csvCell(minorToDecimal(decimalToMinor(line.credit))),
+        ...(hasBranches ? [csvTextCell(journal.branch ? journal.branch.code + ' · ' + journal.branch.name : '')] : []),
       ]);
     }
   }
-  return csvDocument(rows.map(row => row.map(value => csvTextCell(value))));
+  return csvDocument(rows);
 }
 
-export async function exportJournalCsv(query: JournalListQuery): Promise<string> {
+export async function exportJournalCsv(query: JournalListQuery, signal?: AbortSignal): Promise<string> {
   checkQuery(query);
   if (!USE_MOCK_API) {
     const response = await publicApi.get<JournalApiResponse[]>(`${JOURNALS_ENDPOINT}/export`, {
+      signal,
       params: toApiParams(query),
     });
     return journalsToCsv(response.data.map(fromApiJournal));

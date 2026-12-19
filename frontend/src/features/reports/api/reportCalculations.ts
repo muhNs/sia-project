@@ -1,4 +1,4 @@
-﻿import { addMinor } from '@/shared/money'
+import { addMinor } from '@/shared/money'
 import type { BalanceSheetReport, ProfitLossReport, ReportRow, ReportSource } from '../types/report.types'
 
 export function validateReportDate(value: string) {
@@ -6,6 +6,8 @@ export function validateReportDate(value: string) {
   const date = new Date(`${value}T00:00:00Z`)
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new Error('Tanggal laporan tidak valid.')
 }
+
+type MockReportRow = ReportRow & { amountMinor: number }
 
 function aggregate(source: ReportSource, acceptsDate: (date: string) => boolean) {
   const accounts = new Map(source.accounts.map(account => [account.id, account]))
@@ -23,7 +25,7 @@ function aggregate(source: ReportSource, acceptsDate: (date: string) => boolean)
     }
     if (affectsProfitLoss) profitLossJournalCount += 1
   }
-  function rows(group: ReportSource['accounts'][number]['group']): ReportRow[] {
+  function rows(group: ReportSource['accounts'][number]['group']): MockReportRow[] {
     const sign = group === 'ASSET' || group === 'EXPENSE' ? 1 : -1
     return source.accounts.filter(account => account.group === group && balances.has(account.id)).map(account => ({
       accountId: account.id, code: account.code, name: account.name,
@@ -32,7 +34,7 @@ function aggregate(source: ReportSource, acceptsDate: (date: string) => boolean)
   }
   return { rows, journalCount: journals.length, profitLossJournalCount }
 }
-const sum = (rows: ReportRow[]) => rows.reduce((total, row) => addMinor(total, row.amountMinor), 0)
+const sum = (rows: MockReportRow[]) => rows.reduce((total, row) => addMinor(total, row.amountMinor), 0)
 
 export function calculateProfitLoss(source: ReportSource, dateFrom: string, dateTo: string, entity: string): ProfitLossReport {
   validateReportDate(dateFrom)

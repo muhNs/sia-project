@@ -1,7 +1,8 @@
 import { publicApi } from '@/lib/http';
 import { USE_MOCK_API } from '@/shared/config';
 import { readStore } from '@/shared/mock/store';
-import type { AccountStatus, NormalBalance } from '@/shared/types/account';
+import { getAccountOptions } from '@/shared/api/accounts';
+import type { NormalBalance } from '@/shared/types/account';
 import { getLedgerFilterError } from '../ledger.validation';
 import type {
   BalanceSide,
@@ -13,14 +14,6 @@ import type {
 } from '../types/ledger.types';
 
 const LEDGER_ENDPOINT = '/ledger';
-const ACCOUNT_OPTIONS_ENDPOINT = '/coa/options';
-
-interface AccountOptionApiResponse {
-  accountCode: string;
-  accountName: string;
-  normalBalance: NormalBalance;
-  status: AccountStatus;
-}
 
 function validateFilters(filters: LedgerFilters) {
   const error = getLedgerFilterError(filters);
@@ -34,13 +27,8 @@ function validateFilters(filters: LedgerFilters) {
 }
 
 function buildLedgerParams(filters: LedgerFilters) {
-  return new URLSearchParams({
-    account_code: filters.accountCode,
-    date_from: filters.dateFrom,
-    date_to: filters.dateTo,
-    page: String(filters.page),
-    page_size: String(filters.pageSize),
-  });
+  return { branchId: filters.branchId, accountCode: filters.accountCode, dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo, page: filters.page, pageSize: filters.pageSize };
 }
 
 function formatMinor(minor: number) {
@@ -154,35 +142,8 @@ function getMockLedger(filters: LedgerFilters, signal?: AbortSignal, exportAll =
   };
 }
 
-export async function getLedgerAccounts(signal?: AbortSignal): Promise<LedgerAccountOption[]> {
-  if (USE_MOCK_API) {
-    signal?.throwIfAborted();
-    return readStore().accounts
-      .map(({ code, name, normalBalance, status }) => ({ code, name, normalBalance, status }))
-      .sort((left, right) => left.code.localeCompare(right.code));
-  }
-
-  const statuses: AccountStatus[] = ['ACTIVE', 'INACTIVE'];
-  const responses = await Promise.all(
-    statuses.map((status) =>
-      publicApi.get<AccountOptionApiResponse[]>(ACCOUNT_OPTIONS_ENDPOINT, {
-        params: { status },
-        signal,
-      }),
-    ),
-  );
-
-  const accounts = responses.flatMap((response) =>
-    response.data.map((account) => ({
-      code: account.accountCode,
-      name: account.accountName,
-      normalBalance: account.normalBalance,
-      status: account.status,
-    })),
-  );
-
-  return [...new Map(accounts.map((account) => [account.code, account])).values()]
-    .sort((left, right) => left.code.localeCompare(right.code));
+export async function getLedgerAccounts(signal?: AbortSignal, branchId?: number): Promise<LedgerAccountOption[]> {
+  return getAccountOptions(true, branchId, signal);
 }
 
 export async function getLedger(
@@ -210,9 +171,10 @@ export async function getLedgerExport(
   }
   const response = await publicApi.get<LedgerExportResponse>(`${LEDGER_ENDPOINT}/export`, {
     params: {
-      account_code: filters.accountCode,
-      date_from: filters.dateFrom,
-      date_to: filters.dateTo,
+      branchId: filters.branchId,
+      accountCode: filters.accountCode,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
     },
     signal,
   });

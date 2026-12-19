@@ -5,7 +5,7 @@ import type {
   DraftJournalInput,
   JournalTransactionValidation,
 } from '@/features/journals/types/journal.types';
-import { formatRp } from '@/utils/format';
+import { journalNumber } from '@/features/journals/journal.helpers';
 
 interface ProposalEditorProps {
   transaction: DraftJournalInput;
@@ -120,7 +120,7 @@ export function ProposalEditor({
                   step="0.01"
                   value={line.debit}
                   onChange={(event) => patchLine(line.clientId, {
-                    debit: event.target.value === '' ? '' : Number(event.target.value),
+                    debit: event.target.value,
                     credit: Number(event.target.value) > 0 ? 0 : line.credit,
                   })}
                   className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-3 text-right text-base tabular-nums outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
@@ -138,7 +138,7 @@ export function ProposalEditor({
                   step="0.01"
                   value={line.credit}
                   onChange={(event) => patchLine(line.clientId, {
-                    credit: event.target.value === '' ? '' : Number(event.target.value),
+                    credit: event.target.value,
                     debit: Number(event.target.value) > 0 ? 0 : line.debit,
                   })}
                   className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-3 text-right text-base tabular-nums outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
@@ -169,7 +169,7 @@ export function ProposalEditor({
             {validation.isValid ? 'Debit dan kredit seimbang' : 'Perbaiki jurnal sebelum menyimpan'}
           </p>
           <span className="tabular-nums text-slate-700">
-            Debit {formatRp(validation.totalDebit)} · Kredit {formatRp(validation.totalCredit)}
+            Debit Rp {journalNumber.format(validation.totalDebit)} · Kredit Rp {journalNumber.format(validation.totalCredit)}
           </span>
         </div>
         {!validation.isValid && (

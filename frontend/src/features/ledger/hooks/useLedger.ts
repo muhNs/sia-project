@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { getLedgerFilterError } from '../ledger.validation';
 import { getLedger } from '../api/ledger.api';
 import type { LedgerFilters, LedgerResponse } from '../types/ledger.types';
 
 function hasCompleteFilters(filters: LedgerFilters) {
-  return Boolean(filters.accountCode && filters.dateFrom && filters.dateTo);
+  return !getLedgerFilterError(filters);
 }
 
 export function useLedger(filters: LedgerFilters) {
@@ -50,7 +51,8 @@ export function useLedger(filters: LedgerFilters) {
     data
     && data.account.code === filters.accountCode
     && data.period.dateFrom === filters.dateFrom
-    && data.period.dateTo === filters.dateTo,
+    && data.period.dateTo === filters.dateTo
+    && (!filters.branchId || data.branch?.id === filters.branchId),
   );
 
   return {

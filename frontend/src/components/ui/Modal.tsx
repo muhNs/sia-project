@@ -34,6 +34,7 @@ export const Modal = ({
     if (!dialog) return
     if (open && !dialog.open) dialog.showModal()
     if (!open && dialog.open) dialog.close()
+    return () => { if (dialog.open) dialog.close() }
   }, [open])
 
   return (
@@ -46,8 +47,8 @@ export const Modal = ({
         if (!dismissible) event.preventDefault()
         else onClose()
       }}
-      onClose={() => { if (open) onClose() }}
-      className={`m-auto max-h-dvh w-full max-w-none overflow-hidden border-0 bg-transparent p-0 text-slate-900 backdrop:bg-black/40 sm:max-h-[calc(100dvh-3rem)] ${maxWidthClass}`}
+      onClose={() => { if (open && !dialogRef.current?.open) onClose() }}
+      className={`m-auto max-h-dvh w-full max-w-none overflow-hidden overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain border-0 bg-transparent p-0 text-slate-900 backdrop:bg-black/40 sm:max-h-[calc(100dvh-3rem)] ${maxWidthClass}`}
     >
       <div
         className="flex max-h-dvh w-full flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:rounded-2xl"
@@ -70,7 +71,7 @@ export const Modal = ({
         </div>
 
         {/* Body (scrollable) */}
-        <div className="overflow-y-auto overflow-x-hidden custom-scrollbar p-5 flex-1 min-h-0">{children}</div>
+        <div className="overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar p-5 flex-1 min-h-0">{children}</div>
 
         {/* Footer */}
         {footer && (

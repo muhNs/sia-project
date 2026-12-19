@@ -4,6 +4,8 @@ export type PageId =
   | 'chat'
   | 'dashboard'
   | 'users'
+  | 'branches'
+  | 'journal-references'
   | 'coa'
   | 'journals'
   | 'journal-create'

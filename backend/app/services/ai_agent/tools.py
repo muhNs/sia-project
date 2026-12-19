@@ -8,16 +8,17 @@ import json
 from typing import Protocol
 
 from sqlalchemy import select, text
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from langchain_core.tools import StructuredTool
 
 from app.database.models.ai_agent_thread import AIAgentThread
-from app.database.models.enums import AccountStatus, JournalSource, UserRole
-from app.database.models.user import User
-from app.core.config import get_settings
+from app.database.models.branch import Branch
+from app.database.models.enums import AccountCategory, JournalSource
+from app.middleware.branch_scope import verify_accountant
 from app.services.ai_agent.schemas import AccountCandidate, AccountSearchInput, SavedJournal
 from app.services.coa import service as coa_service
-from app.services.coa.schemas import AccountListQuery
 from app.services.journals import service as journal_service
 from app.services.journals.schemas import CreateJournalBatchRequest, JournalDraftPayload
 
@@ -28,6 +29,9 @@ class SessionConflictError(ValueError):
 
 class AccountLookup(Protocol):
     def search_active_accounts(self, query: str) -> list[AccountCandidate]: ...
+
+    def search_role_accounts(self, query: str, category: str) -> list[AccountCandidate]:
+        return [row for row in self.search_active_accounts(query) if row.category == category]
 
 
 def account_search_tool(lookup: AccountLookup, roles: dict[str, str], categories: dict[str, str], candidates: dict) -> StructuredTool:
@@ -74,36 +78,38 @@ class ThreadStore(Protocol):
 @dataclass
 class DatabaseAccountLookup:
     db_factory: Callable[[], Session]
+    user_id: int
+    branch_id: int
 
-    def search_active_accounts(self, query: str) -> list[AccountCandidate]:
+    def search_active_accounts(self, query: str, category: AccountCategory | None = None) -> list[AccountCandidate]:
         with self.db_factory() as db:
-            try:
-                account = coa_service.get_account_by_id(db, query)
-            except coa_service.AccountNotFoundError:
-                account = None
-            if account is not None and account.status == AccountStatus.ACTIVE:
-                rows = [account]
-            else:
-                rows, _ = coa_service.get_all_account(
-                    db, AccountListQuery(search=query, status=AccountStatus.ACTIVE, page_size=100)
-                )
+            verify_accountant(db, self.user_id, self.branch_id)
+            branch = db.get(Branch, self.branch_id)
+            rows = coa_service.search_active_accounts(db, branch, query, category)
             return [
                 AccountCandidate(
                     code=row.kode_akun,
                     name=row.nama_akun,
                     category=row.kategori_akun.value,
+                    report_group=row.report_group,
                 )
                 for row in rows
             ]
+
+    def search_role_accounts(self, query: str, category: str) -> list[AccountCandidate]:
+        return self.search_active_accounts(query, AccountCategory(category))
 
 
 @dataclass
 class DatabaseJournalValidator:
     db_factory: Callable[[], Session]
+    user_id: int
+    branch_id: int
 
     def validate_journal_proposal(self, proposal: JournalDraftPayload) -> None:
         with self.db_factory() as db:
-            journal_service.validate_journal_proposal(db, proposal)
+            verify_accountant(db, self.user_id, self.branch_id)
+            journal_service.validate_journal_proposal(db, proposal, self.branch_id)
             db.rollback()
 
 
@@ -111,33 +117,45 @@ class DatabaseJournalValidator:
 class DatabaseThreadStore:
     db_factory: Callable[[], Session]
     user_id: int
+    branch_id: int
 
     def _owned(self, db: Session, thread_id: str, *, lock: bool = False) -> AIAgentThread:
-        statement = select(AIAgentThread).where(AIAgentThread.id == thread_id)
+        statement = select(AIAgentThread).where(
+            AIAgentThread.id == thread_id, AIAgentThread.user_id == self.user_id,
+            AIAgentThread.branch_id == self.branch_id,
+        )
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         row = db.scalar(statement)
-        if row is None or row.user_id != self.user_id:
+        if row is None:
             raise SessionConflictError("Sesi tidak ditemukan atau bukan milik pengguna.")
         return row
 
     def ensure(self, thread_id: str, title: str) -> None:
         with self.db_factory() as db:
-            row = db.get(AIAgentThread, thread_id)
+            verify_accountant(db, self.user_id, self.branch_id, lock=True)
+            row = db.scalar(select(AIAgentThread.id).where(
+                AIAgentThread.id == thread_id, AIAgentThread.user_id == self.user_id,
+                AIAgentThread.branch_id == self.branch_id,
+            ).with_for_update())
             if row is None:
                 db.add(AIAgentThread(
-                    id=thread_id, user_id=self.user_id, title=title[:150],
+                    id=thread_id, user_id=self.user_id, branch_id=self.branch_id, title=title[:150],
                     status="PROCESSING", proposal_version=0,
                 ))
-                db.commit()
-            elif row.user_id != self.user_id:
-                raise SessionConflictError("Sesi tidak ditemukan atau bukan milik pengguna.")
+                try:
+                    db.commit()
+                except IntegrityError as exc:
+                    db.rollback()
+                    if exc.orig.args[0] == 1062 or "UNIQUE constraint failed" in str(exc.orig):
+                        raise SessionConflictError("Sesi tidak ditemukan atau bukan milik pengguna.") from exc
+                    raise
 
     @contextmanager
     def exclusive(self, thread_id: str, timeout: int = 10) -> Iterator[None]:
-        raw = f"{get_settings().db_name}:{thread_id}"
-        lock_name = "ai-agent:" + sha256(raw.encode()).hexdigest()[:50]
         with self.db_factory() as db:
+            raw = f"{db.get_bind().url.database}:{self.branch_id}:{thread_id}"
+            lock_name = "ai-agent:" + sha256(raw.encode()).hexdigest()[:50]
             acquired = db.scalar(text("SELECT GET_LOCK(:name, :timeout)"), {"name": lock_name, "timeout": timeout})
             if acquired != 1:
                 raise SessionConflictError("Sesi sedang diproses; coba lagi.")
@@ -148,10 +166,12 @@ class DatabaseThreadStore:
 
     def verify_owner(self, thread_id: str) -> None:
         with self.db_factory() as db:
+            verify_accountant(db, self.user_id, self.branch_id)
             self._owned(db, thread_id)
 
     def sync(self, thread_id: str, status: str, version: int) -> None:
         with self.db_factory() as db:
+            verify_accountant(db, self.user_id, self.branch_id, lock=True)
             row = self._owned(db, thread_id, lock=True)
             if row.status == "DRAFT_SAVED":
                 return
@@ -163,6 +183,7 @@ class DatabaseThreadStore:
 
     def verify_action(self, thread_id: str, version: int, action: str | None = None) -> None:
         with self.db_factory() as db:
+            verify_accountant(db, self.user_id, self.branch_id)
             row = self._owned(db, thread_id)
             if row.proposal_version != version or row.status == "CANCELLED" or (
                 row.status == "DRAFT_SAVED" and action != "approve"
@@ -171,8 +192,11 @@ class DatabaseThreadStore:
 
     def can_approve(self) -> bool:
         with self.db_factory() as db:
-            actor = db.get(User, self.user_id)
-            return bool(actor and actor.status and actor.role in {UserRole.ADMIN, UserRole.ACCOUNTANT})
+            try:
+                verify_accountant(db, self.user_id, self.branch_id)
+            except HTTPException:
+                return False
+            return True
 
     def save(
         self, thread_id: str, version: int, transaction_ids: list[str],
@@ -180,19 +204,14 @@ class DatabaseThreadStore:
     ) -> dict[str, dict[str, int | str]]:
         with self.db_factory() as db:
             try:
+                actor = verify_accountant(db, self.user_id, self.branch_id, lock=True)
                 row = self._owned(db, thread_id, lock=True)
                 if row.status == "DRAFT_SAVED" and row.saved_journals:
                     return row.saved_journals
+                if row.status != "READY_FOR_REVIEW":
+                    raise SessionConflictError("Sesi tidak siap menyimpan usulan jurnal.")
                 if row.proposal_version != version:
                     raise SessionConflictError("Versi usulan sudah berubah.")
-                actor = db.get(User, self.user_id)
-                if actor is None or not actor.status or actor.role not in {UserRole.ADMIN, UserRole.ACCOUNTANT}:
-                    raise SessionConflictError("Pengguna tidak berhak menyimpan jurnal.")
-                for index, proposal in enumerate(proposals, 1):
-                    try:
-                        journal_service.validate_journal_proposal(db, proposal)
-                    except journal_service.JournalValidationError as exc:
-                        raise journal_service.JournalValidationError(f"Jurnal {index}: {exc}") from exc
                 request = CreateJournalBatchRequest(
                     journals=proposals, source=JournalSource.AI_AGENT,
                     proposal_id=thread_id, proposal_version=version,

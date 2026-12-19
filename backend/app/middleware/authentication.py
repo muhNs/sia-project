@@ -13,6 +13,8 @@ from app.core.security import (
     decode_token,
 )
 from app.database.models.auth_session import AuthSession
+from app.database.models.branch import Branch
+from app.database.models.enums import UserRole
 from app.database.models.user import User
 from app.database.session import get_db
 
@@ -58,8 +60,9 @@ def authenticate(request: Request, db: DbSession) -> User:
         raise _unauthorized() from exc
 
     row = db.execute(
-        select(AuthSession, User)
+        select(AuthSession, User, Branch.status)
         .join(User, User.id == AuthSession.user_id)
+        .outerjoin(Branch, Branch.id == User.branch_id)
         .where(
             AuthSession.session_id == claims["sid"],
             AuthSession.user_id == int(claims["sub"]),
@@ -68,13 +71,15 @@ def authenticate(request: Request, db: DbSession) -> User:
     if row is None:
         raise _unauthorized()
 
-    auth_session, user = row
+    auth_session, user, branch_active = row
     if (
         auth_session.revoked_at is not None
         or _as_naive_utc(auth_session.expires_at) <= datetime.now(UTC).replace(tzinfo=None)
         or not user.status
+        or (user.role == UserRole.ACCOUNTANT and not branch_active)
     ):
         raise _unauthorized()
+    db.info["authenticated_session_id"] = auth_session.session_id
     return user
 
 

@@ -1,3 +1,4 @@
+import { decimalToMinor } from '@/shared/money'
 import type { DashboardReason, WidgetStatus } from './types/dashboard.types'
 
 const monthFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', month: 'long', year: 'numeric' })
@@ -58,6 +59,12 @@ export function widgetMessage(widget: WidgetStatus, emptyText = 'Belum ada data 
     case 'UNDEFINED': return 'Data belum tersedia.'
     default: return emptyText
   }
+}
+
+export function canPlotAmount(value: string | null) {
+  if (value === null) return true
+  const minor = decimalToMinor(value)
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) && minor >= -BigInt(Number.MAX_SAFE_INTEGER)
 }
 
 export function linePath(points: Array<{ x: number; y: number | null }>): string {

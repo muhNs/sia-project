@@ -11,7 +11,7 @@ const initialResult: PaginatedAccountResult = {
 };
 
 export function useAccounts(
-  { search, group, status, page, pageSize }: AccountListQuery,
+  { search, group, status, page, pageSize, branchId, reportGroup }: AccountListQuery,
   onPageChange: (page: number) => void,
 ) {
   const [data, setData] = useState<PaginatedAccountResult>(initialResult);
@@ -32,7 +32,7 @@ export function useAccounts(
 
       try {
         const result = await getAccounts(
-          { search, group, status, page, pageSize },
+          { search, group, status, page, pageSize, branchId, reportGroup },
           controller.signal,
         );
         if (controller.signal.aborted) return;
@@ -52,7 +52,7 @@ export function useAccounts(
 
     void load();
     return () => controller.abort();
-  }, [search, group, status, page, pageSize, reloadKey, onPageChange]);
+  }, [search, group, status, page, pageSize, branchId, reportGroup, reloadKey, onPageChange]);
 
   return {
     items: data.items,

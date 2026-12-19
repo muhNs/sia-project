@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import { getApiErrorMessage } from '@/lib/http'
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope'
 import { getBalanceSheet, getProfitLoss } from '../api/report.api'
 
 type ReportResult<T> = { key: string; data: T; error?: never; requiresLogin?: never }
@@ -41,11 +42,13 @@ function useReport<T>(key: string, load: (signal: AbortSignal) => Promise<T>) {
 }
 
 export function useProfitLoss(dateFrom: string, dateTo: string) {
-  const load = useCallback((signal: AbortSignal) => getProfitLoss(dateFrom, dateTo, signal), [dateFrom, dateTo])
-  return useReport(`${dateFrom}:${dateTo}`, load)
+  const { branchId } = useBranchScope()
+  const load = useCallback((signal: AbortSignal) => getProfitLoss(dateFrom, dateTo, signal, branchId), [dateFrom, dateTo, branchId])
+  return useReport(`${branchId}:${dateFrom}:${dateTo}`, load)
 }
 
 export function useBalanceSheet(asOf: string) {
-  const load = useCallback((signal: AbortSignal) => getBalanceSheet(asOf, signal), [asOf])
-  return useReport(asOf, load)
+  const { branchId } = useBranchScope()
+  const load = useCallback((signal: AbortSignal) => getBalanceSheet(asOf, signal, branchId), [asOf, branchId])
+  return useReport(`${branchId}:${asOf}`, load)
 }

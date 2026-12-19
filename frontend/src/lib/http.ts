@@ -6,12 +6,14 @@ import axios, {
 import { env } from '@/lib/env';
 
 interface FastApiError {
-  detail?: string | Array<{ msg?: string }>;
+  detail?: string | { message?: string } | Array<{ msg?: string; message?: string; row?: number; field?: string }>;
   message?: string;
 }
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
+  sessionGeneration?: number;
+  sessionIdentity?: number;
 }
 
 const API_BASE_URL = env.apiBaseUrl || 'http://127.0.0.1:8000/api/v1';
@@ -26,6 +28,18 @@ const refreshApi = axios.create({
 });
 
 let refreshPromise: Promise<void> | null = null;
+let sessionGeneration = 0;
+let sessionIdentity = 0;
+
+export function invalidatePendingSessionRequests() {
+  sessionIdentity += 1;
+}
+const sessionExpiryListeners = new Set<() => void>();
+
+export function subscribeToSessionExpiry(listener: () => void): () => void {
+  sessionExpiryListeners.add(listener);
+  return () => { sessionExpiryListeners.delete(listener); };
+}
 
 function addMutationHeader(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
   if (config.method && UNSAFE_METHODS.has(config.method.toLowerCase())) {
@@ -48,7 +62,7 @@ export function refreshAuthSession(): Promise<void> {
       .post<void>('/auth/refresh', undefined, {
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
       })
-      .then(() => undefined)
+      .then(() => { sessionGeneration += 1; })
       .finally(() => {
         refreshPromise = null;
       });
@@ -60,13 +74,21 @@ export function refreshAuthSession(): Promise<void> {
 function describeHttpError(error: AxiosError<FastApiError>): string {
   const detail = error.response?.data?.detail;
 
-  if (typeof detail === 'string' && detail.trim()) {
-    return detail;
+  if (error.response?.status === 429) {
+    const retry = error.response.headers['retry-after'];
+    const wait = typeof retry === 'string' && /^\d+$/.test(retry) ? Number(retry) : null;
+    const date = typeof retry === 'string' && wait === null ? new Date(retry) : null;
+    return wait !== null ? `Terlalu banyak percobaan. Coba lagi dalam ${wait} detik.`
+      : date && !Number.isNaN(date.getTime()) ? `Terlalu banyak percobaan. Coba lagi pada ${date.toLocaleString('id-ID')}.`
+      : 'Terlalu banyak percobaan. Coba kembali beberapa saat lagi.';
   }
+
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.message) return detail.message;
 
   if (Array.isArray(detail)) {
     const messages = detail
-      .map((item) => item?.msg)
+      .map((item) => item?.message ? [item.row && `Baris ${item.row}`, item.field, item.message].filter(Boolean).join(' · ') : item?.msg)
       .filter((message): message is string => typeof message === 'string' && !!message.trim());
 
     if (messages.length) return messages.join(' · ');
@@ -97,7 +119,12 @@ export const publicApi = axios.create({
   withCredentials: true,
 });
 
-publicApi.interceptors.request.use(addMutationHeader);
+publicApi.interceptors.request.use((config: RetryableRequestConfig) => {
+  if (config._retry && config.sessionIdentity !== sessionIdentity) throw new axios.CanceledError();
+  config.sessionGeneration = sessionGeneration;
+  config.sessionIdentity = sessionIdentity;
+  return addMutationHeader(config);
+});
 
 publicApi.interceptors.response.use(
   (response) => response,
@@ -106,18 +133,24 @@ publicApi.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    const config = error.config;
-    if (error.response?.status === 401 && canRefreshRequest(config)) {
+    const config = error.config as RetryableRequestConfig | undefined;
+    const activeSession = config?.sessionIdentity === sessionIdentity && !config?.signal?.aborted;
+    if (error.response?.status === 401 && activeSession && canRefreshRequest(config)) {
       config._retry = true;
 
       try {
-        await refreshAuthSession();
-        return publicApi(config as AxiosRequestConfig);
+        if (config.sessionGeneration === sessionGeneration) await refreshAuthSession();
+        if (config.sessionIdentity === sessionIdentity && !config.signal?.aborted) return publicApi(config as AxiosRequestConfig);
       } catch {
         // Reject the original 401 so callers receive a consistent session error.
       }
     }
 
+    if (error.response?.status === 401 && config?.sessionIdentity === sessionIdentity && !config?.signal?.aborted
+      && !AUTH_ENDPOINTS_WITHOUT_REFRESH.some(endpoint => config?.url?.endsWith(endpoint))) {
+      invalidatePendingSessionRequests();
+      sessionExpiryListeners.forEach(listener => listener());
+    }
     error.message = describeHttpError(error);
     return Promise.reject(error);
   },

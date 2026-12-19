@@ -11,13 +11,12 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
-from langchain_core.messages import HumanMessage
 
 from app.core.config import Settings, get_settings
 from app.services.ai_agent.graph.checkpointer import open_sqlite_checkpointer
 from app.services.ai_agent.graph.workflow import WorkflowDependencies, WorkflowSession, build_workflow, database_dependencies
 from app.services.ai_agent.llm import AgentLLMError, LLMAdapter, ModelCatalog, ModelUnavailableError
-from app.services.ai_agent.schemas import DomainDecision, TransactionFacts
+from app.services.ai_agent.schemas import DomainDecision, ParsedBatch
 from app.services.ai_agent.service import AIAgentService, AgentServiceError
 from tests.ai_provider_responses import SDKResponses, make_settings
 from tests.test_ai_agent_workflow import FixedAccounts, FixedStore, FixedValidator
@@ -82,7 +81,7 @@ class CatalogTests(unittest.TestCase):
         settings = make_settings(google_api_key="", openai_api_key="", xai_api_key="")
         with patch("app.services.ai_agent.llm._create_chat_model") as create:
             adapter = LLMAdapter(settings)
-            dependencies = database_dependencies(lambda: None, 1, adapter)
+            dependencies = database_dependencies(lambda: None, 1, 1, adapter)
             self.assertIs(dependencies.llm, adapter)
             self.assertEqual(ModelCatalog(settings).list_options(), [])
             for key in (None, "gemini", "gpt", "grok", "gabungan", "unknown"):
@@ -102,6 +101,22 @@ class AdapterWorkflowTests(unittest.TestCase):
         self.dependencies = WorkflowDependencies(LLMAdapter(self.settings), FixedAccounts(), FixedValidator(), self.store)
         self.workflow = WorkflowSession(build_workflow(self.dependencies, self.saver), self.store, self.catalog)
 
+    def test_date_fallback_leaves_explicit_or_resolved_dates_alone(self):
+        provider = self.dependencies.llm.for_node("parse_and_clarify", self.catalog.resolve("gpt"))
+        examples = (
+            ("Bayar listrik tunai dua hari yang lalu", None),
+            ("Bayar listrik tunai pada 30/11", "2026-11-30"),
+        )
+        for text, provider_date in examples:
+            with self.subTest(text=text):
+                parsed = ParsedBatch.model_validate({"transactions": [{
+                    "description": text,
+                    "facts": {"transaction_date": provider_date, "amount": "100000", "payment": "CASH"},
+                }]})
+                with patch.object(provider, "_structured", return_value=parsed):
+                    result = provider.parse_transactions(text)
+                self.assertEqual(result.transactions[0].facts.model_dump(mode="json")["transaction_date"], provider_date)
+
     def test_every_variant_batch_clarification_manual_edit_and_approval(self):
         for key, provider in (("gemini", "google_genai"), ("gpt", "openai"), ("grok", "xai"), ("gabungan", "google_genai")):
             with self.subTest(key=key):
@@ -110,7 +125,7 @@ class AdapterWorkflowTests(unittest.TestCase):
                 state = self.workflow.state(thread)
                 self.assertEqual([row["status"] for row in state["transactions"]], ["VALID", "NEEDS_CLARIFICATION", "VALID"])
                 self.assertEqual(state["model_usage"][0]["provider"], provider)
-                classification = [entry for entry in state["model_usage"] if entry["node"] == "lookup_and_classify_accounts"]
+                classification = [entry for entry in state["model_usage"] if entry["node"] == "form_and_validate_journals"]
                 self.assertTrue(classification)
                 self.assertEqual({row["provider"] for row in classification}, {"openai" if key == "gabungan" else provider})
                 self.workflow.resume(thread, {"action": "clarify", "proposal_version": 1,
@@ -161,7 +176,7 @@ class AdapterWorkflowTests(unittest.TestCase):
         self.workflow.resume(thread, {"action": "clarify", "proposal_version": 1,
                                      "transaction_id": state["transactions"][0]["transaction_id"],
                                      "answer": "tunai"}, model_key="gpt")
-        self.assertEqual(self.workflow.state(thread)["model_usage"][-1]["model_id"], "changed-mid-run")
+        self.assertEqual(self.workflow.state(thread)["model_usage"][-1]["model_id"], "gpt-4.1-mini")
         self.assertEqual(self.workflow.state(thread)["proposal_version"], 1)
 
     def test_timeout_budget_and_retry_keeps_snapshot(self):
@@ -185,34 +200,37 @@ class AdapterWorkflowTests(unittest.TestCase):
         self.assertEqual(self.store.save_calls, 0)
 
     def test_invalid_output_and_foreign_accounts_keep_checkpoint(self):
-        for attribute in ("invalid_output", "invalid_account"):
-            thread = str(uuid4())
-            setattr(self.sdk, attribute, True)
-            with self.subTest(attribute=attribute), self.assertRaises(AgentLLMError):
-                self.workflow.start({"thread_id": thread, "text": "Pendapatan jasa tunai Rp100.000"}, model_key="gpt")
-            self.assertEqual(self.store.save_calls, 0)
-            setattr(self.sdk, attribute, False)
-            self.workflow.retry(thread, model_key="gpt")
-            self.assertEqual(self.workflow.state(thread)["status"], "READY_FOR_REVIEW")
+        thread = str(uuid4())
+        self.sdk.invalid_output = True
+        with self.assertRaises(AgentLLMError):
+            self.workflow.start({"thread_id": thread, "text": "Pendapatan jasa tunai Rp100.000"}, model_key="gpt")
+        self.sdk.invalid_output = False
+        self.workflow.retry(thread, model_key="gpt")
+        self.assertEqual(self.workflow.state(thread)["status"], "READY_FOR_REVIEW")
+        self.sdk.invalid_account = True
+        foreign = str(uuid4())
+        self.workflow.start({"thread_id": foreign, "text": "Pendapatan jasa tunai Rp100.000"}, model_key="gpt")
+        state = self.workflow.state(foreign)
+        self.assertEqual(state["status"], "NEEDS_CORRECTION")
+        self.assertIsNone(state["transactions"][0]["proposal"])
+        self.assertEqual(self.store.save_calls, 0)
 
     def test_failed_reclassification_retains_last_valid_proposal(self):
         thread = str(uuid4())
         self.workflow.start({"thread_id": thread, "text": "Pendapatan jasa tunai Rp100.000"}, model_key="gpt")
         original = self.workflow.state(thread)["transactions"][0]
-        self.sdk.invalid_account = True
         action = {"action": "clarify", "proposal_version": 1,
-                  "transaction_id": original["transaction_id"], "answer": "transfer dari Bank BCA"}
-        with self.assertRaisesRegex(AgentLLMError, "di luar hasil tool"):
-            self.workflow.resume(thread, action, model_key="gpt")
+                  "transaction_id": original["transaction_id"], "answer": "transfer dari Bank Tidak Dikenal"}
+        self.workflow.resume(thread, action, model_key="gpt")
         failed = self.workflow.state(thread)
         self.assertEqual(failed["transactions"][0]["last_valid_proposal"], original["proposal"])
         self.assertIsNone(failed["transactions"][0]["proposal"])
         self.assertFalse(failed["can_approve"])
-        with self.assertRaisesRegex(ValueError, "gunakan retry"):
+        with self.assertRaisesRegex(ValueError, "Versi usulan"):
             self.workflow.resume(thread, action, model_key="gpt")
-        self.sdk.invalid_account = False
-        self.workflow.retry(thread, model_key="grok")
-        self.assertEqual(self.workflow.state(thread)["proposal_version"], 2)
+        self.workflow.resume(thread, {**action, "proposal_version": 2, "answer": "transfer dari Bank BCA"},
+                             model_key="grok")
+        self.assertEqual(self.workflow.state(thread)["proposal_version"], 3)
         self.assertEqual(self.store.save_calls, 0)
 
     def test_google_wrapped_rate_limit_retries_and_auth_is_clear(self):
@@ -301,69 +319,43 @@ class AdapterWorkflowTests(unittest.TestCase):
         self.assertNotIn("private-credit-message", str(error.exception))
 
 
+def _assert_live_sale(case, settings, key):
+    store = FixedStore()
+    catalog = ModelCatalog(settings)
+    with TemporaryDirectory() as directory, open_sqlite_checkpointer(Path(directory) / "live.sqlite") as saver:
+        workflow = WorkflowSession(build_workflow(
+            WorkflowDependencies(LLMAdapter(settings), FixedAccounts(), FixedValidator(), store), saver,
+        ), store, catalog)
+        thread = str(uuid4())
+        started = perf_counter()
+        workflow.start({"thread_id": thread, "text": "Pendapatan jasa tunai Rp100.000 tanggal 2026-11-30"},
+                       model_key=key)
+        result = workflow.state(thread)
+        case.assertEqual(result["status"], "READY_FOR_REVIEW")
+        proposal = result["transactions"][0]["proposal"]
+        case.assertEqual(proposal["transaction_date"], "2026-11-30")
+        case.assertEqual({line["account_code"]: (line["debit"], line["credit"]) for line in proposal["lines"]},
+                         {"1001": ("100000.00", "0.00"), "4001": ("0.00", "100000.00")})
+        case.assertEqual(store.save_calls, 0)
+        print(json.dumps({"model_key": key, "elapsed_seconds": round(perf_counter() - started, 2)}), flush=True)
+
+
 @unittest.skipUnless(os.environ.get("RUN_AI_GEMINI_LIVE_TEST") == "1", "Gemini-only live smoke test is opt-in")
 class GeminiLiveSmokeTests(unittest.TestCase):
-    def test_text_structured_transaction_and_coa_tool(self):
-        settings = get_settings()
-        catalog = ModelCatalog(settings)
-        resolved = catalog.resolve("gemini")
-        adapter = LLMAdapter(settings)
-
-        def report(stage, started):
-            print(json.dumps({"stage": stage, "ok": True, "model": settings.ai_gemini_model_id,
-                              "elapsed_seconds": round(perf_counter() - started, 2)}), flush=True)
-
-        started = perf_counter()
-        print(json.dumps({"stage": "text", "started": True, "model": settings.ai_gemini_model_id}), flush=True)
-        text_llm = adapter.for_node("input_domain_guard", resolved)
-        response = text_llm._invoke(text_llm.client, [HumanMessage(content="Balas hanya OK.")])
-        self.assertTrue(response.content)
-        report("text", started)
-
-        started = perf_counter()
-        print(json.dumps({"stage": "structured_transaction", "started": True}), flush=True)
-        parsed = adapter.for_node("parse_and_clarify", resolved).parse_transactions(
-            "Pendapatan jasa tunai Rp100.000 tanggal 2026-11-30")
-        self.assertEqual(len(parsed), 1)
-        facts = parsed[0].facts
-        self.assertEqual((facts.kind, facts.amount, facts.payment), ("REVENUE", "100000.00", "CASH"))
-        self.assertEqual(facts.transaction_date.isoformat(), "2026-11-30")
-        report("structured_transaction", started)
-
-        started = perf_counter()
-        print(json.dumps({"stage": "coa_tool", "started": True}), flush=True)
-        selection = adapter.for_node("lookup_and_classify_accounts", resolved).classify_accounts(
-            facts, {"main": "pendapatan jasa", "payment": "kas"},
-            {"main": "REVENUE", "payment": "ASSET"}, FixedAccounts())
-        self.assertFalse(selection["issues"])
-        self.assertEqual({role: row["code"] for role, row in selection["accounts"].items()},
-                         {"main": "4001", "payment": "1001"})
-        report("coa_tool", started)
+    def test_structured_transaction_and_coa(self):
+        _assert_live_sale(self, get_settings(), "gemini")
 
 
 @unittest.skipUnless(os.environ.get("RUN_AI_AGENT_LIVE_TEST") == "1", "Live provider tests are opt-in")
 class LiveProviderTests(unittest.TestCase):
-    def test_configured_variants_tool_and_pydantic(self):
+    def test_configured_variants_parse_plan_and_validate(self):
         settings = get_settings()
-        catalog = ModelCatalog(settings)
-        variants = [row for row in catalog.list_options() if row["kind"] == "single"]
+        variants = [item for item in ModelCatalog(settings).list_options() if item["kind"] == "single"]
         if not variants:
             self.skipTest("Tidak ada provider dengan kredensial terisi.")
         for variant in variants:
-            with self.subTest(model_key=variant["model_key"], model_id=variant["model_id"]):
-                resolved = catalog.resolve(variant["model_key"])
-                adapter = LLMAdapter(settings)
-                self.assertEqual(adapter.for_node("input_domain_guard", resolved).classify_domain(
-                    "Pendapatan jasa tunai Rp100.000 tanggal 2026-11-29").outcome, "IN_SCOPE")
-                facts = adapter.for_node("parse_and_clarify", resolved).parse_transactions(
-                    "Pendapatan jasa tunai Rp100.000 tanggal 2026-11-29")[0].facts
-                self.assertIsInstance(facts, TransactionFacts)
-                selection = adapter.for_node("lookup_and_classify_accounts", resolved).classify_accounts(
-                    facts, {"main": "pendapatan jasa", "payment": "kas"},
-                    {"main": "REVENUE", "payment": "ASSET"}, FixedAccounts())
-                self.assertFalse(selection["issues"])
-                self.assertEqual({role: row["code"] for role, row in selection["accounts"].items()},
-                                 {"main": "4001", "payment": "1001"})
+            with self.subTest(model_key=variant["model_key"]):
+                _assert_live_sale(self, settings, variant["model_key"])
 
 
 if __name__ == "__main__":

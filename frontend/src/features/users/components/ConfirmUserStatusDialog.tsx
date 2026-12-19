@@ -3,12 +3,13 @@ import { Modal } from '@/components/ui/Modal';
 
 interface Props {
   user: User | null;
+  error?: string | null;
   isSubmitting: boolean;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }
 
-export function ConfirmUserStatusDialog({ user, isSubmitting, onClose, onConfirm }: Props) {
+export function ConfirmUserStatusDialog({ user, error, isSubmitting, onClose, onConfirm }: Props) {
   if (!user) return null;
 
   const willDeactivate = user.status === 'ACTIVE';
@@ -16,6 +17,7 @@ export function ConfirmUserStatusDialog({ user, isSubmitting, onClose, onConfirm
   return (
     <Modal
       open
+      dismissible={!isSubmitting}
       onClose={onClose}
       title={willDeactivate ? 'Nonaktifkan pengguna?' : 'Aktifkan pengguna?'}
       maxWidthClass="sm:max-w-md"
@@ -23,6 +25,7 @@ export function ConfirmUserStatusDialog({ user, isSubmitting, onClose, onConfirm
         <div className="flex justify-end gap-3">
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
             className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
@@ -50,6 +53,7 @@ export function ConfirmUserStatusDialog({ user, isSubmitting, onClose, onConfirm
           ? `${user.name} tidak dapat mengakses sistem setelah akun dinonaktifkan.`
           : `${user.name} akan kembali dapat mengakses sistem setelah akun diaktifkan.`}
       </p>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
     </Modal>
   );
 }

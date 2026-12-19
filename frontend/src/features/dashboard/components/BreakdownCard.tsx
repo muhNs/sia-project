@@ -1,4 +1,4 @@
-import { compactAmount, formatCurrency, formatShare, percentageWidth, widgetMessage } from '../dashboardPresentation'
+import { canPlotAmount, compactAmount, formatCurrency, formatShare, percentageWidth, widgetMessage } from '../dashboardPresentation'
 import type { Breakdown } from '../types/dashboard.types'
 import { DashboardCard, WidgetNotice } from './DashboardCard'
 
@@ -102,6 +102,7 @@ function BreakdownList({ items, renderMode, selectedGroupId }: Breakdown) {
 
 export function BreakdownCard({ type, data }: { type: 'expense' | 'revenue'; data: Breakdown }) {
   const expense = type === 'expense'
+  const canPlot = canPlotAmount(data.totalAmount) && data.items.every((item) => canPlotAmount(item.amount))
   return (
     <DashboardCard
       title={expense ? 'Komposisi Beban' : 'Pendapatan per Kategori'}
@@ -110,7 +111,8 @@ export function BreakdownCard({ type, data }: { type: 'expense' | 'revenue'; dat
     >
       {data.items.length ? (
         <>
-          {data.renderMode === 'DONUT' ? <DonutChart {...data} /> : <BreakdownList {...data} />}
+          {canPlot ? (data.renderMode === 'DONUT' ? <DonutChart {...data} /> : <BreakdownList {...data} />)
+            : <dl className="space-y-2 text-sm">{data.items.map((item) => <div className="flex flex-wrap justify-between gap-2" key={item.id}><dt>{item.label}</dt><dd className="tabular-nums">{formatCurrency(item.amount)}</dd></div>)}</dl>}
           {data.status === 'PARTIAL_DATA' && <WidgetNotice inline>{widgetMessage(data)}</WidgetNotice>}
         </>
       ) : <WidgetNotice>{widgetMessage(data, expense ? 'Belum ada rincian beban.' : 'Belum ada rincian pendapatan.')}</WidgetNotice>}

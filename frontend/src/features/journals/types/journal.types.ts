@@ -1,3 +1,4 @@
+import type { BranchSummary } from '@/features/branches/types/branch.types';
 import type { AccountGroup, AccountStatus, NormalBalance } from '../../../shared/types/account';
 
 export type JournalStatus = 'DRAFT' | 'POSTED';
@@ -8,11 +9,13 @@ export interface JournalLine {
   id: number;
   accountCode: string;
   accountName: string;
-  debit: number;
-  credit: number;
+  debit: string | number;
+  credit: string | number;
 }
 
 export interface Journal {
+  branchId?: number;
+  branch?: BranchSummary;
   id: number;
   transactionCode: string;
   transactionDate: string;
@@ -26,6 +29,7 @@ export interface Journal {
 }
 
 export interface JournalListQuery {
+  branchId?: number;
   search: string;
   dateFrom: string;
   dateTo: string;
@@ -46,6 +50,7 @@ export interface PaginatedJournalResult {
 }
 
 export interface AccountOption {
+  id?: number;
   code: string;
   name: string;
   group: AccountGroup;
@@ -56,8 +61,8 @@ export interface AccountOption {
 export interface DraftJournalLineInput {
   clientId: string;
   accountCode: string;
-  debit: number | '';
-  credit: number | '';
+  debit: number | string;
+  credit: number | string;
 }
 
 export interface DraftJournalInput {
@@ -72,7 +77,7 @@ export interface JournalDraftPayload {
   transactionCode: string;
   transactionDate: string;
   description: string;
-  lines: Array<{ accountCode: string; debit: number; credit: number }>;
+  lines: Array<{ accountCode: string; debit: string | number; credit: string | number }>;
 }
 
 export interface CreateJournalBatchRequest {
@@ -88,11 +93,12 @@ export interface CreateJournalBatchResponse {
   created: number;
   journalIds: number[];
   transactionCodes: string[];
+  cashClassificationConfigured?: boolean;
 }
 
 export interface JournalTransactionValidation {
   isValid: boolean;
-  totalDebit: number;
-  totalCredit: number;
+  totalDebit: bigint;
+  totalCredit: bigint;
   errors: string[];
 }

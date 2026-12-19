@@ -4,10 +4,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from fastapi import HTTPException, Query, status
 
-from app.database.session import get_db
+from app.middleware.branch_scope import CurrentUser, DbSession, resolve_branch
 from app.services.reports import service
 from app.services.reports.schemas import (
     BalanceSheetQuery,
@@ -17,7 +16,6 @@ from app.services.reports.schemas import (
 )
 
 
-DbSession = Annotated[Session, Depends(get_db)]
 
 
 @contextmanager
@@ -28,11 +26,13 @@ def _http_errors() -> Iterator[None]:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-def get_profit_loss(query: Annotated[ProfitLossQuery, Query()], db: DbSession) -> ProfitLossResponse:
+def get_profit_loss(query: Annotated[ProfitLossQuery, Query()], db: DbSession, actor: CurrentUser) -> ProfitLossResponse:
+    branch = resolve_branch(db, actor, query.branch_id)
     with _http_errors():
-        return service.get_profit_loss(db, query)
+        return service.get_profit_loss(db, query, branch)
 
 
-def get_balance_sheet(query: Annotated[BalanceSheetQuery, Query()], db: DbSession) -> BalanceSheetResponse:
+def get_balance_sheet(query: Annotated[BalanceSheetQuery, Query()], db: DbSession, actor: CurrentUser) -> BalanceSheetResponse:
+    branch = resolve_branch(db, actor, query.branch_id)
     with _http_errors():
-        return service.get_balance_sheet(db, query)
+        return service.get_balance_sheet(db, query, branch)

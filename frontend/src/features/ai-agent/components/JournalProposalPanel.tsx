@@ -1,5 +1,8 @@
+import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
+import { Modal } from '@/components/ui/Modal';
 import { AlertTriangle, CheckCircle2, Edit3, ExternalLink, Info, Save } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import type {
   AccountOption,
   DraftJournalInput,
@@ -9,6 +12,7 @@ import type {
   AgentThreadSnapshot,
   AgentThreadStatus,
   AgentTransaction,
+  AgentTransactionSelectionAction,
 } from '../types/aiAssistant.types';
 import { ProposalEditor } from './ProposalEditor';
 
@@ -20,6 +24,11 @@ interface JournalProposalPanelProps {
   editDraft: DraftJournalInput | null;
   editValidation: JournalTransactionValidation | null;
   editSaving: boolean;
+  canAct: boolean;
+  canEdit: boolean;
+  busy: boolean;
+  change: { ids: string[]; notice: string } | null;
+  onChangeTransactions: (threadId: string, action: AgentTransactionSelectionAction) => Promise<AgentThreadSnapshot | null>;
   onStartEdit: (transaction: AgentTransaction) => void;
   onEditDraftChange: (transaction: DraftJournalInput) => void;
   onCancelEdit: () => void;
@@ -29,28 +38,14 @@ interface JournalProposalPanelProps {
   onOpenJournals: () => void;
 }
 
-const money = new Intl.NumberFormat('id-ID', {
-  style: 'currency',
-  currency: 'IDR',
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
-
 function formatMoney(value: string | null) {
-  if (value === null) return '—';
-  return money.format(Number(value) || 0).replace(/\s/g, '');
-}
-
-function amountFromDescription(description: string) {
-  const match = description.match(/rp\s*([\d.]+(?:,\d{1,2})?)/i);
-  if (!match) return '0.00';
-  const normalized = /,\d{1,2}$/.test(match[1])
-    ? match[1].replace(/\./g, '').replace(',', '.')
-    : match[1].replace(/[.,]/g, '');
-  return String(Number(normalized) || 0);
+  return value === null ? '—' : formatLedgerCurrency(value);
 }
 
 function statusBadge(transaction: AgentTransaction) {
+  if (transaction.status === 'CANCELLED') {
+    return <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700">Dibatalkan</span>;
+  }
   if (transaction.status === 'READY_FOR_REVIEW') {
     return <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700">Siap ditinjau</span>;
   }
@@ -63,6 +58,12 @@ function statusBadge(transaction: AgentTransaction) {
   return <span className="rounded-md bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700">Perlu koreksi</span>;
 }
 
+interface SelectionConfirmation {
+  action: AgentTransactionSelectionAction['action'];
+  proposalVersion: number;
+  targets: AgentTransaction[];
+}
+
 export function JournalProposalPanel({
   snapshot,
   status,
@@ -71,6 +72,11 @@ export function JournalProposalPanel({
   editDraft,
   editValidation,
   editSaving,
+  canAct,
+  canEdit,
+  busy,
+  change,
+  onChangeTransactions,
   onStartEdit,
   onEditDraftChange,
   onCancelEdit,
@@ -80,6 +86,8 @@ export function JournalProposalPanel({
   onOpenJournals,
 }: JournalProposalPanelProps) {
   const [openTransactions, setOpenTransactions] = useState<Record<string, boolean>>({});
+  const [selection, setSelection] = useState<{ version: number; ids: string[] }>();
+  const [confirmation, setConfirmation] = useState<SelectionConfirmation | null>(null);
 
   if (status === 'PROCESSING' && !snapshot) {
     return (
@@ -105,51 +113,102 @@ export function JournalProposalPanel({
     );
   }
 
-  const readyCount = snapshot.transactions.filter((item) => item.status === 'READY_FOR_REVIEW').length;
-  const clarificationCount = snapshot.transactions.filter((item) => item.status === 'NEEDS_CLARIFICATION').length;
-  const correctionCount = snapshot.transactions.filter((item) => item.status === 'NEEDS_CORRECTION').length;
+  const counts = snapshot.transactionSummary;
   const saved = snapshot.status === 'DRAFT_SAVED';
-  const readOnly = saved || snapshot.status === 'CANCELLED' || Boolean(snapshot.canRetry)
-    || status === 'PROCESSING' || status === 'SAVING' || status === 'EDITING';
+  const finished = saved || snapshot.status === 'CANCELLED';
+  const allCancelled = counts.total > 0 && counts.active === 0;
+  const selected = selection?.version === snapshot.proposalVersion ? selection.ids : [];
+  const selectedActive = snapshot.transactions.filter((item) => item.status !== 'CANCELLED' && selected.includes(item.transactionId));
+  const selectedCancelled = snapshot.transactions.filter((item) => item.status === 'CANCELLED' && selected.includes(item.transactionId));
+  const controlsLocked = busy || Boolean(editingTransactionId);
+  const restoring = confirmation?.action === 'restore_transaction';
+  const confirmLabel = restoring ? 'Pulihkan transaksi' : 'Batalkan transaksi';
+  const savedByTransaction = new Map(snapshot.savedJournals.map((journal) => [journal.transactionId, journal]));
   const defaultOpenId = snapshot.transactions.find((item) => item.status === 'READY_FOR_REVIEW')?.transactionId
     ?? snapshot.transactions[0]?.transactionId;
-  const actionLocked = !snapshot.canApprove || Boolean(editingTransactionId) || readOnly;
-  const reason = clarificationCount
-    ? `${clarificationCount} transaksi masih perlu dijawab.`
-    : correctionCount
-      ? `${correctionCount} transaksi masih perlu dikoreksi.`
-      : editingTransactionId
-        ? 'Simpan atau batalkan perubahan jurnal terlebih dahulu.'
-        : '';
+  const actionLocked = !canAct || !snapshot.canApprove || counts.active === 0 || controlsLocked;
+
+  function confirmSelection(action: SelectionConfirmation['action'], targets: AgentTransaction[]) {
+    if (!snapshot || !canAct || controlsLocked || !targets.length) return;
+    setConfirmation({ action, targets, proposalVersion: snapshot.proposalVersion });
+  }
+
+  async function submitSelection() {
+    if (!snapshot || !confirmation || !canAct || controlsLocked) return;
+    await onChangeTransactions(snapshot.threadId, {
+      action: confirmation.action,
+      proposalVersion: confirmation.proposalVersion,
+      transactionIds: confirmation.targets.map((item) => item.transactionId),
+    });
+    setConfirmation(null);
+    setSelection(undefined);
+  }
 
   return (
     <section id="ai-proposals" className="flex min-h-[32rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="proposal-panel-heading">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-4 sm:px-4">
         <h2 id="proposal-panel-heading" className="text-base font-bold text-[#141A35]">Usulan jurnal</h2>
-        <p className="text-xs font-semibold">
-          <span className="text-emerald-700">{readyCount} siap ditinjau</span>
-          {clarificationCount > 0 && <span className="text-amber-800"> · {clarificationCount} perlu klarifikasi</span>}
-          {correctionCount > 0 && <span className="text-rose-700"> · {correctionCount} perlu koreksi</span>}
+        <p className="text-xs font-semibold text-slate-700">
+          <span>{counts.active} aktif · {counts.cancelled} dibatalkan · {counts.total} total</span>
+          {!finished && <span className="text-emerald-700"> · {counts.valid}/{counts.active} siap ditinjau</span>}
+          {!finished && counts.needsClarification > 0 && <span className="text-amber-800"> · {counts.needsClarification} perlu klarifikasi</span>}
+          {!finished && counts.needsCorrection > 0 && <span className="text-rose-700"> · {counts.needsCorrection} perlu koreksi</span>}
+          {!saved && snapshot.proposalVersion > 0 && <span className="font-normal text-slate-500"> · Versi {snapshot.proposalVersion}</span>}
           {saved && <span className="text-violet-700"> · {snapshot.savedJournals.length} draf tersimpan</span>}
         </p>
       </header>
+
+      <div className="space-y-2 border-b border-slate-100 px-3 py-3 text-xs text-slate-600 sm:px-4">
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+          <div className="flex gap-1.5"><dt>Debit aktif</dt><dd className="font-semibold text-slate-900">{formatMoney(counts.totalDebit)}</dd></div>
+          <div className="flex gap-1.5"><dt>Kredit aktif</dt><dd className="font-semibold text-slate-900">{formatMoney(counts.totalCredit)}</dd></div>
+        </dl>
+        {allCancelled && <p className="font-semibold text-slate-800">Semua transaksi dibatalkan{canAct ? '. Pulihkan transaksi untuk melanjutkan.' : '.'}</p>}
+        {counts.ready && !finished && <p className="font-semibold text-emerald-700">Batch siap disetujui</p>}
+        <div role="status" className={change?.notice ? 'font-semibold text-indigo-700' : 'sr-only'}>{change?.notice}</div>
+        {canAct && (counts.active > 1 || counts.cancelled > 1) && (
+          <div className="flex flex-wrap gap-2">
+            {counts.active > 1 && (
+              <button type="button" disabled={controlsLocked || !selectedActive.length}
+                onClick={() => confirmSelection('cancel_transaction', selectedActive)}
+                className="min-h-10 rounded-lg border border-rose-200 px-3 font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60">
+                Batalkan yang dipilih{selectedActive.length > 0 && ` (${selectedActive.length})`}
+              </button>
+            )}
+            {counts.cancelled > 1 && (
+              <button type="button" disabled={controlsLocked || !selectedCancelled.length}
+                onClick={() => confirmSelection('restore_transaction', selectedCancelled)}
+                className="min-h-10 rounded-lg border border-indigo-200 px-3 font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60">
+                Pulihkan yang dipilih{selectedCancelled.length > 0 && ` (${selectedCancelled.length})`}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="min-w-0 flex-1 space-y-2.5 p-2.5 sm:p-3">
         {snapshot.transactions.map((transaction) => {
           const storedOpen = openTransactions[transaction.transactionId];
           const isOpen = editingTransactionId === transaction.transactionId
             || (storedOpen ?? transaction.transactionId === defaultOpenId);
-          const amount = Number(transaction.totalDebit) > 0
-            ? transaction.totalDebit
-            : amountFromDescription(transaction.description);
+          const amount = transaction.totalDebit;
+          const cancelled = transaction.status === 'CANCELLED';
+          const savedJournal = cancelled ? undefined : savedByTransaction.get(transaction.transactionId);
           const balanced = transaction.status === 'READY_FOR_REVIEW'
             && transaction.validationErrors.length === 0
-            && Number(transaction.totalDebit) === Number(transaction.totalCredit);
-          const editing = editingTransactionId === transaction.transactionId;
+            && transaction.totalDebit !== null && transaction.totalDebit === transaction.totalCredit;
+          const editing = canEdit && !cancelled && editingTransactionId === transaction.transactionId;
+          const checked = selected.includes(transaction.transactionId);
+          const groupSize = cancelled ? counts.cancelled : counts.active;
+          const selectedCount = cancelled ? selectedCancelled.length : selectedActive.length;
+          const selectionVerb = cancelled ? 'dipulihkan' : 'dibatalkan';
+          const questions = transaction.clarification?.question.split('\n') ?? [];
+          const issues = transaction.validationErrors.filter((issue) => !questions.includes(issue));
 
           return (
+            <article key={transaction.transactionId} aria-label={`Transaksi ${transaction.sequence}`}
+              className={`min-w-0 overflow-hidden rounded-xl border bg-white ${change?.ids.includes(transaction.transactionId) ? 'border-indigo-400' : 'border-slate-200'}`}>
             <details
-              key={transaction.transactionId}
               open={isOpen}
               onToggle={(event) => {
                 const open = event.currentTarget.open;
@@ -157,7 +216,7 @@ export function JournalProposalPanel({
                   setOpenTransactions((current) => ({ ...current, [transaction.transactionId]: open }));
                 }
               }}
-              className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white open:border-indigo-200"
+              className="min-w-0"
             >
               <summary className="ai-proposal-summary min-h-14 cursor-pointer px-3 py-2.5 marker:text-indigo-500">
                 <span className="ml-1 inline-grid size-7 place-items-center rounded-lg bg-indigo-50 text-xs font-bold text-indigo-600">{transaction.sequence}</span>
@@ -165,6 +224,7 @@ export function JournalProposalPanel({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-[#141A35]">{transaction.title}</span>
                     <span className="block truncate text-xs text-[#52617A]">{transaction.transactionDate} · {formatMoney(amount)}</span>
+                    {!!transaction.referenceIds?.length && <span className="text-xs text-indigo-700">{transaction.referenceIds.length} contoh digunakan</span>}
                   </span>
                   {statusBadge(transaction)}
                 </span>
@@ -182,15 +242,17 @@ export function JournalProposalPanel({
                 />
               ) : (
                 <div className="border-t border-slate-100 px-3 py-3">
-                  {transaction.status === 'NEEDS_CLARIFICATION' ? (
+                  {cancelled && <p className="mb-2 break-words text-sm text-slate-700">{transaction.description}</p>}
+                  {!finished && !cancelled && transaction.clarification && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-                      <p className="flex items-start gap-2 font-bold"><AlertTriangle className="mt-0.5 shrink-0" size={16} aria-hidden="true" /> {transaction.clarification?.question}</p>
-                      <button type="button" onClick={onAnswerInConversation} className="mt-3 min-h-10 rounded-lg border border-amber-300 bg-white px-3 text-xs font-bold text-amber-900 hover:bg-amber-100">Jawab di percakapan</button>
+                      <p className="flex items-start gap-2 whitespace-pre-line font-bold"><AlertTriangle className="mt-0.5 shrink-0" size={16} aria-hidden="true" /> {transaction.clarification.question}</p>
+                      {canAct && <button type="button" disabled={busy} onClick={onAnswerInConversation} className="mt-3 min-h-10 rounded-lg border border-amber-300 bg-white px-3 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60">Jawab di percakapan</button>}
                     </div>
-                  ) : (
-                    <>
+                  )}
+                  {!transaction.lines.length && (finished || cancelled) && <p className="text-sm text-slate-600">Belum ada rincian jurnal.</p>}
+                  {transaction.lines.length > 0 && (
                       <div className="ai-proposal-table-region max-w-full overflow-auto rounded-lg" role="region" aria-label={`Rincian jurnal transaksi ${transaction.sequence}`} tabIndex={0}>
-                        <table className="ai-proposal-table w-full min-w-[27rem] text-sm">
+                        <table className="ai-proposal-table w-full min-w-[19rem] text-[13px]">
                           <caption className="sr-only">Rincian akun, debit, dan kredit untuk {transaction.title}</caption>
                           <thead className="bg-slate-50 text-xs text-slate-500">
                             <tr>
@@ -206,38 +268,68 @@ export function JournalProposalPanel({
                                   <span className="block">{line.accountName}</span>
                                   <span className="block text-xs font-normal text-slate-500">{line.accountCode}</span>
                                 </th>
-                                <td className="px-2 py-2 text-right tabular-nums text-slate-700">{Number(line.debit) > 0 ? formatMoney(line.debit) : '—'}</td>
-                                <td className="px-2 py-2 text-right tabular-nums text-slate-700">{Number(line.credit) > 0 ? formatMoney(line.credit) : '—'}</td>
+                                <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-slate-700">{Number(line.debit) > 0 ? formatMoney(line.debit) : '—'}</td>
+                                <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-slate-700">{Number(line.credit) > 0 ? formatMoney(line.credit) : '—'}</td>
                               </tr>
                             ))}
                           </tbody>
                           <tfoot className="border-t border-slate-200 font-bold text-slate-900">
                             <tr>
                               <th scope="row" className="px-2 py-2 text-left">Total</th>
-                              <td className="px-2 py-2 text-right tabular-nums">{formatMoney(transaction.totalDebit)}</td>
-                              <td className="px-2 py-2 text-right tabular-nums">{formatMoney(transaction.totalCredit)}</td>
+                              <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{formatMoney(transaction.totalDebit)}</td>
+                              <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{formatMoney(transaction.totalCredit)}</td>
                             </tr>
                           </tfoot>
                         </table>
                       </div>
-
+                  )}
+                  {!cancelled && !finished && (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         {balanced ? (
                           <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700"><CheckCircle2 size={16} aria-hidden="true" /> Debit dan kredit seimbang</p>
-                        ) : (
-                          <p className="flex items-center gap-1.5 text-xs font-medium text-rose-700"><AlertTriangle size={16} aria-hidden="true" /> {transaction.validationErrors[0] ?? 'Jurnal perlu koreksi'}</p>
+                        ) : issues.length > 0 && (
+                          <ul className="list-disc space-y-1 pl-4 text-xs font-medium text-rose-700">
+                            {issues.map((issue, index) => <li key={index}>{issue}</li>)}
+                          </ul>
                         )}
-                        {!readOnly && (
-                          <button type="button" onClick={() => onStartEdit(transaction)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                        {canEdit && transaction.status !== 'NEEDS_CLARIFICATION' && (
+                          <button type="button" disabled={controlsLocked} onClick={() => onStartEdit(transaction)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
                             <Edit3 size={15} aria-hidden="true" /> Edit jurnal
                           </button>
                         )}
                       </div>
-                    </>
                   )}
                 </div>
               )}
             </details>
+            {(canAct || savedJournal) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-slate-100 px-3 py-1.5">
+                {canAct && groupSize > 1 && (
+                  <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                    <input type="checkbox" checked={checked} disabled={controlsLocked || (!checked && selectedCount === 100)}
+                      aria-label={`Pilih transaksi ${transaction.sequence} untuk ${selectionVerb}`}
+                      className="size-4 accent-indigo-600"
+                      onChange={(event) => setSelection({
+                        version: snapshot.proposalVersion,
+                        ids: event.target.checked ? [...selected, transaction.transactionId] : selected.filter((id) => id !== transaction.transactionId),
+                      })} />
+                    Pilih untuk {selectionVerb}
+                  </label>
+                )}
+                {canAct && (
+                  <button type="button" disabled={controlsLocked}
+                    onClick={() => confirmSelection(cancelled ? 'restore_transaction' : 'cancel_transaction', [transaction])}
+                    className={`ml-auto min-h-10 rounded-lg px-2 text-xs font-bold hover:bg-slate-50 disabled:opacity-60 ${cancelled ? 'text-indigo-700' : 'text-rose-700'}`}>
+                    {cancelled ? 'Pulihkan transaksi' : 'Batalkan transaksi'}
+                  </button>
+                )}
+                {savedJournal && <Link className="inline-flex min-h-10 items-center gap-2 text-xs font-bold text-indigo-700 underline"
+                  to={'/journals?journalId=' + savedJournal.journalId}>
+                  {savedJournal.journalCode} <ExternalLink size={14} aria-hidden="true" />
+                </Link>}
+              </div>
+            )}
+            </article>
           );
         })}
       </div>
@@ -250,20 +342,40 @@ export function JournalProposalPanel({
               Buka Jurnal Umum <ExternalLink size={16} aria-hidden="true" />
             </button>
           </div>
-        ) : (
+        ) : !finished && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-slate-500">{reason || 'Persetujuan menyimpan versi usulan yang sedang ditampilkan sebagai DRAFT.'}</p>
+            <p className="text-xs text-slate-500">{editingTransactionId
+              ? 'Simpan atau batalkan perubahan jurnal terlebih dahulu.'
+              : 'Persetujuan menyimpan usulan aktif sebagai draf.'}</p>
             <button type="button" disabled={actionLocked} onClick={onApprove} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#4F39F6] px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300">
               <Save size={16} aria-hidden="true" />
               {status === 'SAVING'
                 ? 'Menyimpan draf…'
-                : snapshot.transactions.length === 1
-                  ? 'Simpan sebagai draf'
-                  : `Simpan ${snapshot.transactions.length} draf`}
+                : counts.active > 1 ? `Simpan ${counts.active} draf` : 'Simpan sebagai draf'}
             </button>
           </div>
         )}
       </footer>
+      <Modal open={Boolean(confirmation)} title={`${confirmLabel}?`} maxWidthClass="sm:max-w-lg"
+        dismissible={!busy} onClose={() => { if (!busy) setConfirmation(null); }}
+        description={restoring
+          ? 'Usulan yang dipilih kembali ke batch aktif dan statusnya akan divalidasi ulang.'
+          : 'Usulan yang dipilih akan dikeluarkan dari batch aktif. Anda dapat memulihkannya sebelum sesi selesai.'}
+        footer={<div className="flex flex-wrap justify-end gap-2 text-sm">
+          <button type="button" ref={(button) => { button?.setAttribute('autofocus', ''); }}
+            disabled={busy} onClick={() => setConfirmation(null)}
+            className="min-h-10 rounded-lg border border-slate-300 px-4 font-semibold disabled:opacity-60">Kembali</button>
+          <button type="button" disabled={busy || !canAct} onClick={() => void submitSelection()}
+            className={`min-h-10 rounded-lg px-4 font-semibold text-white disabled:opacity-60 ${restoring ? 'bg-indigo-600' : 'bg-rose-700'}`}>
+            {busy ? (restoring ? 'Memulihkan…' : 'Membatalkan…') : confirmLabel}
+          </button>
+        </div>}>
+        <ul className="space-y-2 text-sm">
+          {confirmation?.targets.map((item) => (
+            <li key={item.transactionId} className="break-words"><strong>Transaksi {item.sequence}</strong> · {item.description}</li>
+          ))}
+        </ul>
+      </Modal>
     </section>
   );
 }

@@ -47,8 +47,12 @@ class TransactionFacts(AgentModel):
         if value is None:
             return None
         raw = str(value).strip().lower().replace("rp", "").strip()
-        multiplier = Decimal(1000000) if raw.endswith("juta") else Decimal(1)
-        raw = raw.removesuffix("juta").strip().replace(" ", "")
+        match = re.fullmatch(r"([0-9.,\s]{1,40}?)\s*(ribu|juta)?", raw)
+        if not match:
+            raise ValueError("Nominal tidak valid atau ambigu; minta konfirmasi.")
+        raw, unit = match.groups()
+        multiplier = {"ribu": Decimal(1000), "juta": Decimal(1000000)}.get(unit, Decimal(1))
+        raw = raw.strip().replace(" ", "")
         if multiplier != 1:
             raw = raw.replace(",", ".")
         elif re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw):
@@ -58,7 +62,10 @@ class TransactionFacts(AgentModel):
         elif "," in raw:
             raw = raw.replace(",", ".")
         try:
-            normalized = format(Decimal(raw) * multiplier, ".2f")
+            amount = Decimal(raw) * multiplier
+            if amount != amount.quantize(Decimal("0.01")):
+                raise ValueError("Nominal melebihi presisi dua angka desimal.")
+            normalized = format(amount, ".2f")
         except InvalidOperation as exc:
             raise ValueError("Nominal tidak valid atau ambigu; minta konfirmasi.") from exc
         return JournalLineInput.validate_amount(normalized)
@@ -110,6 +117,12 @@ class JournalPlan(AgentModel):
     reasoning: str | None = None
 
 
+class RevisionIntent(AgentModel):
+    operation: Literal["amount", "date", "description", "account", "question", "clarify", "out_of_scope"]
+    value: str | None = Field(default=None, max_length=2000)
+    old_account: str | None = Field(default=None, max_length=120)
+
+
 class AccountSelection(AgentModel):
     role: str
     code: str | None
@@ -129,6 +142,7 @@ class AccountCandidate(AgentModel):
     code: str
     name: str
     category: str
+    report_group: str | None = None
 
 
 class ValidationIssue(AgentModel):
@@ -142,10 +156,22 @@ class SavedJournal(AgentModel):
     transaction_code: str
 
 
+TransactionActionName = Literal["cancel_transaction", "restore_transaction"]
+TRANSACTION_ACTIONS = frozenset(("cancel_transaction", "restore_transaction"))
+TransactionIds = Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]], Field(min_length=1, max_length=100)]
+
+
+def unique_transaction_ids(values: list[str]) -> list[str]:
+    if len(values) != len(set(values)) or any(not value.strip() for value in values):
+        raise ValueError("ID transaksi harus terisi dan unik.")
+    return values
+
+
 class ResumeAction(AgentModel):
-    action: Literal["clarify", "edit", "approve", "cancel"]
+    action: Literal["clarify", "edit", "approve", "cancel", "cancel_transaction", "restore_transaction"]
     proposal_version: int = Field(ge=0)
     transaction_id: str | None = None
+    transaction_ids: TransactionIds | None = None
     answer: str | None = None
     proposal: JournalDraftPayload | None = None
 
@@ -159,6 +185,12 @@ class ResumeAction(AgentModel):
             self.transaction_id or self.answer or self.proposal
         ):
             raise ValueError("Aksi batch tidak menerima target atau isi transaksi.")
+        if self.action in TRANSACTION_ACTIONS:
+            if not self.transaction_ids or self.transaction_id or self.answer or self.proposal:
+                raise ValueError("Gunakan transaction_ids untuk membatalkan atau memulihkan transaksi.")
+            unique_transaction_ids(self.transaction_ids)
+        elif self.transaction_ids is not None:
+            raise ValueError("Aksi ini tidak menerima transaction_ids.")
         return self
 
 
@@ -227,7 +259,25 @@ class CancelAction(AgentModel):
     proposal_version: int = Field(ge=0)
 
 
-AgentAction = Annotated[ClarifyAction | EditAction | ApproveAction | CancelAction, Field(discriminator="action")]
+class TransactionSelectionAction(AgentModel):
+    proposal_version: int = Field(ge=0)
+    transaction_ids: TransactionIds
+
+    _unique_ids = field_validator("transaction_ids")(unique_transaction_ids)
+
+
+class CancelTransactionAction(TransactionSelectionAction):
+    action: Literal["cancel_transaction"]
+
+
+class RestoreTransactionAction(TransactionSelectionAction):
+    action: Literal["restore_transaction"]
+
+
+AgentAction = Annotated[
+    ClarifyAction | EditAction | ApproveAction | CancelAction | CancelTransactionAction | RestoreTransactionAction,
+    Field(discriminator="action"),
+]
 
 
 class ModelOption(AgentModel):
@@ -286,9 +336,10 @@ class JournalLineResponse(AgentModel):
 
 class TransactionSnapshot(AgentModel):
     transaction_id: str
+    sequence: int
     description: str
     transaction_date: date | None
-    status: str
+    status: Literal["PARSED", "CLASSIFIED", "NEEDS_CLARIFICATION", "NEEDS_CORRECTION", "VALID", "CANCELLED"]
     lines: list[JournalLineResponse]
     total_debit: str | None
     total_credit: str | None
@@ -307,10 +358,24 @@ class SavedJournalResult(SavedJournal):
     transaction_id: str
 
 
+class TransactionSummary(AgentModel):
+    total: int
+    active: int
+    cancelled: int
+    valid: int
+    needs_clarification: int
+    needs_correction: int
+    total_debit: str
+    total_credit: str
+    ready: bool
+
+
 class ThreadSnapshot(ThreadSummary):
     messages: list[AgentMessage]
     transactions: list[TransactionSnapshot]
     saved_journals: list[SavedJournalResult]
+    transaction_summary: TransactionSummary
+    affected_transaction_ids: list[str] = Field(default_factory=list)
     domain_question: str | None = None
     closure_reason: str | None = None
     waiting_for: str | None = None

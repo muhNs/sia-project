@@ -3,7 +3,7 @@ import { reportRupiah } from '../reportPresentation'
 
 interface Item {
   label: string
-  amountMinor: number
+  amountMinor: number | bigint
   detail: string
   accent?: boolean
 }

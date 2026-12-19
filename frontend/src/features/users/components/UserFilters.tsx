@@ -1,3 +1,4 @@
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope';
 import { Search } from 'lucide-react';
 import type { UserFilters as UserFilterType } from '../types/user.types';
 
@@ -7,8 +8,9 @@ interface Props {
 }
 
 export function UserFilters({ filters, onChange }: Props) {
+  const { branches, loading } = useBranchScope();
   return (
-    <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-[minmax(0,1fr)_180px_180px]">
+    <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_160px_160px_180px]">
       <label className="block text-sm font-medium text-slate-700">
         Cari pengguna
         <span className="relative mt-1.5 block">
@@ -16,6 +18,7 @@ export function UserFilters({ filters, onChange }: Props) {
           <input
             name="user-search"
             type="search"
+            maxLength={150}
             value={filters.search}
             onChange={(event) => onChange({ ...filters, search: event.target.value, page: 1 })}
             placeholder="Nama atau email pengguna"
@@ -47,6 +50,13 @@ export function UserFilters({ filters, onChange }: Props) {
           <option value="ALL">Semua status</option>
           <option value="ACTIVE">Aktif</option>
           <option value="INACTIVE">Tidak aktif</option>
+        </select>
+      </label>
+      <label className="block text-sm font-medium text-slate-700">Cabang
+        <select disabled={loading} value={filters.branchId ?? ''} onChange={(event) => onChange({ ...filters, branchId: Number(event.target.value) || undefined, page: 1 })}
+          className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+          <option value="">Semua cabang</option>
+          {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}
         </select>
       </label>
     </div>

@@ -66,14 +66,17 @@ class Settings(BaseSettings):
     ai_llm_max_retries: int = Field(default=1, ge=0, le=5)
 
     ai_agent_checkpoint_path: Path = PROJECT_ROOT / "data" / "ai_agent" / "checkpoints.sqlite"
-    
+    ai_agent_references_enabled: bool = True
+
     journal_cash_bank_account_codes: Annotated[list[str], NoDecode] = ["1001"]
     login_max_attempts: int = Field(default=5, ge=1, le=100)
     login_attempt_window_seconds: int = Field(default=300, ge=10, le=3600)
+    password_reset_max_attempts: int = Field(default=5, ge=1, le=100)
+    password_reset_attempt_window_seconds: int = Field(default=300, ge=10, le=3600)
     
     seed_admin_name: str = Field(default="Administrator", min_length=1, max_length=100)
     seed_admin_email: EmailStr = "admin@example.com"
-    seed_admin_password: SecretStr = SecretStr("Admin123!")
+    seed_admin_password: SecretStr = SecretStr("")
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
@@ -147,15 +150,12 @@ class Settings(BaseSettings):
     def validate_auth_settings(self) -> "Settings":
         access_secret = self.jwt_access_secret.get_secret_value()
         refresh_secret = self.jwt_refresh_secret.get_secret_value()
-        seed_admin_password = self.seed_admin_password.get_secret_value()
         if len(access_secret) < 32 or len(refresh_secret) < 32:
             raise ValueError("JWT access dan refresh secret minimal 32 karakter.")
         if access_secret == refresh_secret:
             raise ValueError("JWT access dan refresh secret harus berbeda.")
         if not self.jwt_issuer.strip() or not self.jwt_audience.strip():
             raise ValueError("JWT_ISSUER dan JWT_AUDIENCE tidak boleh kosong.")
-        if not 8 <= len(seed_admin_password) <= 128:
-            raise ValueError("SEED_ADMIN_PASSWORD harus sepanjang 8-128 karakter.")
         return self
 
     @property

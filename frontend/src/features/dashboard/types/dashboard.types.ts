@@ -1,3 +1,5 @@
+import type { BranchSummary } from '@/features/branches/types/branch.types'
+
 export type DashboardStatus = 'AVAILABLE' | 'NO_DATA' | 'PARTIAL_DATA' | 'MISSING_MAPPING' | 'NOT_SUPPORTED' | 'UNDEFINED'
 
 export type DashboardReason =
@@ -39,7 +41,7 @@ export interface DashboardFiltersResponse {
 
 export interface DashboardQuery {
   period: string
-  branchId: string
+  branchId?: number
   categoryId: string
   transactionLimit?: number
 }
@@ -152,15 +154,30 @@ interface DashboardMetadata {
   profitLossJournalCount: number
   balanceSheetJournalCount: number
   transactionMatchCount: number
+  mappingIncomplete: boolean
   unmappedAccountCounts: { revenue: number; expenses: number }
+}
+
+export interface BranchDashboardSummary {
+  period: DashboardPeriod
+  items: Array<{
+    branch: BranchSummary
+    active: boolean
+    coverage: WidgetStatus
+    journalCount: number
+    revenue: string | null
+    expenses: string | null
+    netProfit: string | null
+  }>
 }
 
 export interface DashboardResponse {
   entity: string
+  branch: BranchSummary
   currency: 'IDR'
   timezone: string
   period: DashboardPeriod
-  filters: { branchId: 'all'; categoryId: string; transactionLimit: number }
+  filters: { branchId: number; categoryId: string; transactionLimit: number }
   kpis: { totalRevenue: Kpi; totalExpenses: Kpi; netProfit: Kpi; cashBalance: Kpi }
   cashFlow: CashFlow
   expenseComposition: Breakdown

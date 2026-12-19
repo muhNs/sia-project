@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
 import { useState } from 'react';
 import type {
   Account,
@@ -6,10 +6,12 @@ import type {
   AccountStatus,
   CreateAccountRequest,
   NormalBalance,
+  ReportGroupOption,
 } from '../types/coa.types';
 
 interface AccountFormModalProps {
   open: boolean;
+  reportGroups: ReportGroupOption[];
   account: Account | null;
   saving: boolean;
   error: string;
@@ -18,6 +20,7 @@ interface AccountFormModalProps {
 }
 
 interface FormState {
+  reportGroup: string;
   code: string;
   name: string;
   group: AccountGroup;
@@ -27,6 +30,7 @@ interface FormState {
 }
 
 const emptyForm: FormState = {
+  reportGroup: '',
   code: '',
   name: '',
   group: 'ASSET',
@@ -39,6 +43,7 @@ function initialForm(account: Account | null): FormState {
   if (!account) return emptyForm;
 
   return {
+    reportGroup: account.reportGroup ?? '',
     code: account.code,
     name: account.name,
     group: account.group,
@@ -50,6 +55,7 @@ function initialForm(account: Account | null): FormState {
 
 export function AccountFormModal({
   open,
+  reportGroups,
   account,
   saving,
   error,
@@ -71,6 +77,8 @@ export function AccountFormModal({
     const code = form.code.trim();
     const name = form.name.trim();
 
+    if (saving) return;
+    if (!form.reportGroup) { setLocalError('Report Group wajib dipilih.'); return; }
     if (!code || !name) {
       setLocalError('Kode akun dan nama akun wajib diisi.');
       return;
@@ -85,17 +93,7 @@ export function AccountFormModal({
   }
 
   return (
-    <div className="fixed inset-0 z-80 grid place-items-center bg-[rgba(15,23,42,0.46)] p-5 backdrop-blur-[2px]" role="presentation" onMouseDown={onClose}>
-      <div className="max-h-[calc(100vh-40px)] w-full max-w-[620px] overflow-y-auto rounded-[15px] border border-[#dde3ee] bg-white p-[18px] shadow-[0_22px_60px_rgba(15,23,42,0.20)]" role="dialog" aria-modal="true" aria-labelledby="account-form-title" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="mb-4 flex items-start justify-between gap-4 [&_h2]:m-0 [&_h2]:text-[19px] [&_h2]:text-[#172033] [&_p]:mt-1 [&_p]:text-[11px] [&_p]:text-[#6b7280]">
-          <div>
-            <h2 id="account-form-title">{account ? 'Edit Akun' : 'Tambah Akun'}</h2>
-            <p>{account ? 'Perbarui informasi master akun.' : 'Tambahkan akun baru ke Chart of Accounts.'}</p>
-          </div>
-          <button type="button" className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-[3px] focus-visible:outline-[#a3b0ff] focus-visible:outline-offset-2 grid size-[34px] place-items-center rounded-[9px] border border-[#dde3ee] bg-white text-[#59647b]" onClick={onClose} aria-label="Tutup form">
-            <X size={18} />
-          </button>
-        </div>
+    <Modal open={open} title={account ? 'Edit Akun' : 'Tambah Akun'} dismissible={!saving} onClose={onClose} maxWidthClass="sm:max-w-xl">
 
         <form onSubmit={handleSubmit}>
           {(localError || error) && <div className="mb-3 bg-[#fff0f0] p-3 text-[#b92323]">{localError || error}</div>}
@@ -113,7 +111,7 @@ export function AccountFormModal({
 
             <label className="flex min-w-0 flex-col gap-[5px] text-[11px] font-semibold">
               <span>Kelompok Akun</span>
-              <select className="h-10 w-full min-w-0 rounded-lg border border-[#d5dce8] bg-white px-2.5 py-0 text-xs font-normal text-[#172033] outline-none focus:border-[#7891f4] focus:shadow-[0_0_0_3px_rgba(52,89,230,.09)]" value={form.group} onChange={(event) => patch({ group: event.target.value as AccountGroup })}>
+              <select className="h-10 w-full min-w-0 rounded-lg border border-[#d5dce8] bg-white px-2.5 py-0 text-xs font-normal text-[#172033] outline-none focus:border-[#7891f4] focus:shadow-[0_0_0_3px_rgba(52,89,230,.09)]" value={form.group} onChange={(event) => patch({ group: event.target.value as AccountGroup, reportGroup: '' })}>
                 <option value="ASSET">Aset</option>
                 <option value="LIABILITY">Liabilitas</option>
                 <option value="EQUITY">Ekuitas</option>
@@ -122,6 +120,14 @@ export function AccountFormModal({
               </select>
             </label>
 
+            <label className="flex min-w-0 flex-col gap-[5px] text-xs font-semibold">
+              <span>Report Group *</span>
+              <select required value={form.reportGroup} onChange={(event) => patch({ reportGroup: event.target.value })}
+                className="h-10 min-w-0 rounded-lg border border-slate-300 px-2.5 text-sm font-normal">
+                <option value="">Pilih Report Group</option>
+                {reportGroups.filter((item) => item.kategori_akun === form.group).map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
             <label className="flex min-w-0 flex-col gap-[5px] text-[11px] font-semibold">
               <span>Subkategori Akun</span>
               <input className="h-10 w-full min-w-0 rounded-lg border border-[#d5dce8] bg-white px-2.5 py-0 text-xs font-normal text-[#172033] outline-none focus:border-[#7891f4] focus:shadow-[0_0_0_3px_rgba(52,89,230,.09)]" value={form.subcategory} onChange={(event) => patch({ subcategory: event.target.value })} placeholder="Contoh: Aset Lancar" maxLength={100} />
@@ -153,7 +159,6 @@ export function AccountFormModal({
             <button type="submit" className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-[3px] focus-visible:outline-[#a3b0ff] focus-visible:outline-offset-2 inline-flex items-center justify-center gap-[7px] rounded-md px-[13px] py-2 text-xs font-semibold whitespace-nowrap border border-[#4058ed] bg-[linear-gradient(#536cff,#3652ee)] text-white shadow-[0_2px_3px_#354ff125]" disabled={saving}>{saving ? 'Menyimpan...' : account ? 'Simpan Perubahan' : 'Tambah Akun'}</button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

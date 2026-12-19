@@ -29,7 +29,7 @@ export function LedgerFilters({ accounts, value, onChange, accountLoading = fals
             >
               <option value="">{accountLoading ? 'Memuat akun...' : 'Pilih akun...'}</option>
               {accounts.map((account) => (
-                <option key={account.code} value={account.code}>
+                <option key={account.id ?? account.code} value={account.code}>
                   {account.code} - {account.name}{account.status === 'INACTIVE' ? ' (Nonaktif)' : ''}
                 </option>
               ))}

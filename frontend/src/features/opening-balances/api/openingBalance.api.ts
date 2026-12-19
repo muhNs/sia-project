@@ -84,14 +84,14 @@ function fromJournal(journal: Journal): OpeningBalance {
     status: journal.status,
     openingDate: journal.transactionDate,
     description: journal.description,
-    totalDebit: decimalFromNumber(journal.lines.reduce((total, line) => total + line.debit, 0)),
-    totalCredit: decimalFromNumber(journal.lines.reduce((total, line) => total + line.credit, 0)),
+    totalDebit: decimalFromNumber(journal.lines.reduce((total, line) => total + Number(line.debit), 0)),
+    totalCredit: decimalFromNumber(journal.lines.reduce((total, line) => total + Number(line.credit), 0)),
     lines: journal.lines.map((line, index) => ({
       lineNo: index + 1,
       accountCode: line.accountCode,
       accountName: line.accountName,
-      debit: decimalFromNumber(line.debit),
-      credit: decimalFromNumber(line.credit),
+      debit: decimalFromNumber(Number(line.debit)),
+      credit: decimalFromNumber(Number(line.credit)),
     })),
   };
 }
@@ -130,14 +130,14 @@ export async function getOpeningBalanceAccounts(signal?: AbortSignal): Promise<O
     .toSorted((a, b) => a.code.localeCompare(b.code));
 }
 
-export async function getOpeningBalance(signal?: AbortSignal): Promise<OpeningBalance | null> {
+export async function getOpeningBalance(signal?: AbortSignal, branchId?: number): Promise<OpeningBalance | null> {
   if (USE_MOCK_API) {
     await delay();
     signal?.throwIfAborted();
     return readMockOpeningBalance();
   }
 
-  const response = await publicApi.get<OpeningBalance | null>(OPENING_BALANCE_ENDPOINT, { signal });
+  const response = await publicApi.get<OpeningBalance | null>(OPENING_BALANCE_ENDPOINT, { signal, params: { branchId } });
   return response.data;
 }
 

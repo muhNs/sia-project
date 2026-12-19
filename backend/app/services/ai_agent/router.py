@@ -2,13 +2,14 @@
 
 from fastapi import APIRouter, Depends
 
-from app.middleware.authentication import authenticate
+from app.database.models.enums import UserRole
+from app.middleware.authorization import require_roles
 from app.services.ai_agent import controller
 from app.services.ai_agent.schemas import (
     AgentErrorResponse, ModelCatalogResponse, ThreadModelResponse, ThreadPage, ThreadSnapshot,
 )
 
-router = APIRouter(prefix="/ai-agent", tags=["AI Agent"], dependencies=[Depends(authenticate)], responses={
+router = APIRouter(prefix="/ai-agent", tags=["AI Agent"], dependencies=[Depends(require_roles(UserRole.ACCOUNTANT))], responses={
     code: {"model": AgentErrorResponse} for code in (401, 403, 404, 409, 422, 503, 504)
 })
 

@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, ChevronDown, Tag } from 'lucide-react'
+import { CalendarDays, ChevronDown, Tag } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import type { CategoryScope, DashboardFiltersResponse } from '../types/dashboard.types'
 
@@ -28,17 +28,14 @@ interface DashboardFiltersProps {
   options: DashboardFiltersResponse
   period: string
   periodError: string
-  branchId: string
   categoryId: string
   onPeriodChange: (period: string) => void
-  onBranchChange: (id: string) => void
   onCategoryChange: (id: string) => void
 }
 
 export function DashboardFilters({
-  options, period, periodError, branchId, categoryId, onPeriodChange, onBranchChange, onCategoryChange,
+  options, period, periodError, categoryId, onPeriodChange, onCategoryChange,
 }: DashboardFiltersProps) {
-  const branchHintId = useId()
   const periodHintId = useId()
   const categoryHintId = useId()
   const category = options.categories.find(item => item.id === categoryId)
@@ -66,18 +63,6 @@ export function DashboardFilters({
           />
         </FilterField>
 
-        <FilterField label="Cabang" icon={<Building2 size={16} />}>
-          <select
-            className={`appearance-none ${fieldClass}`}
-            value={branchId}
-            disabled={!options.branchFilterEnabled}
-            aria-describedby={options.branchFilterEnabled ? undefined : branchHintId}
-            onChange={event => onBranchChange(event.target.value)}
-          >
-            {options.branches.map(branch => <option value={branch.id} key={branch.id}>{branch.label}</option>)}
-          </select>
-          <ChevronDown className="pointer-events-none absolute top-2.5 right-2 text-slate-500" size={15} aria-hidden="true" />
-        </FilterField>
 
         <FilterField label="Kategori" icon={<Tag size={16} />}>
           <select
@@ -92,7 +77,6 @@ export function DashboardFilters({
         </FilterField>
       </div>
 
-      {!options.branchFilterEnabled && <p id={branchHintId} className="sr-only">Dashboard mencakup satu pembukuan.</p>}
       {periodError && <p id={periodHintId} role="alert" className="mt-2 text-xs text-rose-800">{periodError}</p>}
       {categoryHint && <p id={categoryHintId} className="mt-2 text-xs text-slate-700">Kategori berlaku pada {categoryHint}.</p>}
     </section>

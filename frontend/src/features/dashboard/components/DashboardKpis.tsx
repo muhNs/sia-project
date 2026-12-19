@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
-import { formatCurrency, formatShare, linePath, monthLabel, widgetMessage } from '../dashboardPresentation'
+import { canPlotAmount, formatCurrency, formatShare, linePath, monthLabel, widgetMessage } from '../dashboardPresentation'
 import type { DashboardResponse, Kpi } from '../types/dashboard.types'
 
 const cards = [
@@ -14,6 +14,8 @@ function Sparkline({ points }: { points: Kpi['sparkline'] }) {
   const gradientId = useId()
   const knownValues = points.flatMap(point => point.value === null ? [] : [Number(point.value)])
   if (!knownValues.length) return null
+  if (!points.every(point => canPlotAmount(point.value))) return <details className="shrink-0 text-xs text-slate-600"><summary>Tren bulanan</summary>
+    {points.map(point => <p key={point.period}>{monthLabel(point.period)} · {formatCurrency(point.value)}</p>)}</details>
 
   const low = Math.min(...knownValues)
   const high = Math.max(...knownValues)

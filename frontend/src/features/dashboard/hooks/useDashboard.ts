@@ -43,11 +43,12 @@ function useDashboardRequest<T>(load: Loader<T> | null) {
   }
 }
 
-export function useDashboardFilters() {
-  return useDashboardRequest(getDashboardFilters)
+export function useDashboardFilters(branchId?: number) {
+  const load = useMemo(() => (signal: AbortSignal) => getDashboardFilters(signal, branchId), [branchId])
+  return useDashboardRequest(load)
 }
 
-export function useDashboard(period: string | undefined, branchId: string, categoryId: string) {
+export function useDashboard(period: string | undefined, branchId: number | undefined, categoryId: string) {
   const load = useMemo(() => period
     ? (signal: AbortSignal) => getDashboard({ period, branchId, categoryId }, signal)
     : null, [period, branchId, categoryId])

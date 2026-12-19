@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getLedgerAccounts } from '../api/ledger.api';
 import type { LedgerAccountOption } from '../types/ledger.types';
 
-export function useLedgerAccounts() {
+export function useLedgerAccounts(branchId?: number) {
   const [accounts, setAccounts] = useState<LedgerAccountOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -10,7 +10,7 @@ export function useLedgerAccounts() {
   useEffect(() => {
     const controller = new AbortController();
 
-    getLedgerAccounts(controller.signal)
+    getLedgerAccounts(controller.signal, branchId)
       .then((result) => {
         if (!controller.signal.aborted) setAccounts(result);
       })
@@ -24,7 +24,7 @@ export function useLedgerAccounts() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [branchId]);
 
   return { accounts, isLoading, error };
 }

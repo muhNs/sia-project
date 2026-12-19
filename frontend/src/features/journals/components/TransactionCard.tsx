@@ -1,3 +1,4 @@
+import { journalNumber } from '../journal.helpers';
 import { FileText, Plus, Trash2 } from 'lucide-react';
 import type {
   AccountOption,
@@ -17,7 +18,7 @@ interface TransactionCardProps {
   onRemove: () => void;
 }
 
-const currency = new Intl.NumberFormat('id-ID');
+
 
 function newLine(): DraftJournalLineInput {
   return {
@@ -125,7 +126,7 @@ export function TransactionCard({
             >
               <option value="">Pilih akun...</option>
               {accounts.filter((account) => !isUsedByOtherLine(value.lines, line, account.code)).map((account) => (
-                <option key={account.code} value={account.code}>
+                <option key={account.id ?? account.code} value={account.code}>
                   {account.code} — {account.name}
                 </option>
               ))}
@@ -140,7 +141,7 @@ export function TransactionCard({
               value={line.debit}
               onChange={(e) =>
                 patchLine(line.clientId, {
-                  debit: e.target.value === '' ? '' : Number(e.target.value),
+                  debit: e.target.value,
                   credit: e.target.value !== '' && Number(e.target.value) > 0 ? 0 : line.credit,
                 })
               }
@@ -155,7 +156,7 @@ export function TransactionCard({
               value={line.credit}
               onChange={(e) =>
                 patchLine(line.clientId, {
-                  credit: e.target.value === '' ? '' : Number(e.target.value),
+                  credit: e.target.value,
                   debit: e.target.value !== '' && Number(e.target.value) > 0 ? 0 : line.debit,
                 })
               }
@@ -178,8 +179,8 @@ export function TransactionCard({
           <Plus size={16} /> Tambah Baris Akun
         </button>
         <div className="flex gap-4 rounded-[5px] bg-[#eef0fa] px-2.5 py-1.5 text-[11px] [&_strong]:ml-[14px] max-[700px]:flex-wrap">
-          <span>Total Debit <strong>Rp {currency.format(validation.totalDebit)}</strong></span>
-          <span>Total Kredit <strong>Rp {currency.format(validation.totalCredit)}</strong></span>
+          <span>Total Debit <strong>Rp {journalNumber.format(validation.totalDebit)}</strong></span>
+          <span>Total Kredit <strong>Rp {journalNumber.format(validation.totalCredit)}</strong></span>
         </div>
       </div>
 

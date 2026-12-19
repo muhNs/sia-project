@@ -7,6 +7,7 @@ from sqlalchemy import case, extract, func, select
 from sqlalchemy.orm import Session
 
 from app.database.models.enums import JournalType
+from app.database.models.account import Account
 from app.database.models.journal import POSTED_JOURNAL_FILTER, Journal, JournalDetail
 from app.services.dashboard.schemas import CashFlow, CashFlowPoint, EffectiveDates, ReasonCode, Widget, WidgetStatus
 
@@ -16,6 +17,7 @@ ZERO = Decimal("0.00")
 
 def get_cash_flow(
     db: Session,
+    branch_id: int,
     codes: frozenset[str] | None,
     months: list[EffectiveDates],
     coverage: list[Widget],
@@ -33,7 +35,10 @@ def get_cash_flow(
         ), None
 
     net_cash = JournalDetail.debit - JournalDetail.kredit
-    cash_conditions = (POSTED_JOURNAL_FILTER, JournalDetail.kode_akun.in_(codes))
+    account_ids = select(Account.id).where(Account.branch_id == branch_id, Account.kode_akun.in_(codes))
+    cash_conditions = (
+        POSTED_JOURNAL_FILTER, Journal.branch_id == branch_id, JournalDetail.account_id.in_(account_ids),
+    )
     first_date, last_date = months[0].date_from, months[-1].date_to
     opening = db.scalar(
         select(func.sum(net_cash)).select_from(JournalDetail).join(Journal)

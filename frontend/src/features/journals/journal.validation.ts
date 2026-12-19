@@ -1,4 +1,4 @@
-import { addMinor, fromMinor, toMinor } from '../../shared/money';
+import { decimalToMinor, localDate } from '../../shared/money';
 import type {
   AccountOption,
   DraftJournalInput,
@@ -13,8 +13,8 @@ export function validateJournal(
   const errors: string[] = [];
   const debitAccountCodes = new Set<string>();
   const creditAccountCodes = new Set<string>();
-  let debitMinor = 0;
-  let creditMinor = 0;
+  let debitMinor = 0n;
+  let creditMinor = 0n;
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(input.transactionDate)
     || Number.isNaN(Date.parse(`${input.transactionDate}T00:00:00`))
@@ -31,17 +31,18 @@ export function validateJournal(
       errors.push(`Baris ${index + 1}: akun tidak ditemukan atau nonaktif.`);
     }
     try {
-      const debit = toMinor(line.debit === '' ? 0 : line.debit);
-      const credit = toMinor(line.credit === '' ? 0 : line.credit);
-      if (debit < 0 || credit < 0 || (debit > 0) === (credit > 0)) {
+      const debit = decimalToMinor(line.debit || 0);
+      const credit = decimalToMinor(line.credit || 0);
+      if (debit >= 10n ** 19n || credit >= 10n ** 19n) throw new Error('Nominal di luar batas.');
+      if (debit < 0n || credit < 0n || (debit > 0n) === (credit > 0n)) {
         errors.push(`Baris ${index + 1}: isi hanya satu sisi debit atau kredit positif.`);
       }
       if (accountCode && debit > 0) debitAccountCodes.add(accountCode);
       if (accountCode && credit > 0) creditAccountCodes.add(accountCode);
-      debitMinor = addMinor(debitMinor, debit);
-      creditMinor = addMinor(creditMinor, credit);
+      debitMinor += debit;
+      creditMinor += credit;
     } catch {
-      errors.push(`Baris ${index + 1}: nominal harus angka valid, maksimal dua desimal, dan dalam batas aman.`);
+      errors.push(`Baris ${index + 1}: nominal harus angka valid, maksimal dua desimal, dan maksimal 17 digit bulat.`);
     }
   });
   [...debitAccountCodes]
@@ -54,13 +55,12 @@ export function validateJournal(
   }
   return {
     isValid: errors.length === 0,
-    totalDebit: fromMinor(debitMinor),
-    totalCredit: fromMinor(creditMinor),
+    totalDebit: debitMinor,
+    totalCredit: creditMinor,
     errors,
   };
 }
 
 export function localToday() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return localDate();
 }

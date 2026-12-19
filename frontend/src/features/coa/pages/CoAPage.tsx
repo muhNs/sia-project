@@ -1,3 +1,9 @@
+import { isAxiosError } from 'axios';
+import { useSearchParams } from 'react-router-dom';
+import { Modal } from '@/components/ui/Modal';
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope';
+import { useApiRead } from '@/shared/api/useApiRead';
+import { getAccount, getReportGroups } from '../api/coa.api';
 import { Plus, Upload } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useAuth } from "@/features/auth/authContext";
@@ -25,8 +31,13 @@ const initialQuery: AccountListQuery = {
 
 export function CoAPage() {
   const { user } = useAuth();
-  const canCreate = user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT';
-  const [query, setQuery] = useState<AccountListQuery>(initialQuery);
+  const canCreate = user?.role === 'ACCOUNTANT';
+  const { branchId } = useBranchScope();
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState<AccountListQuery>(() => ({ ...initialQuery, branchId, reportGroup: searchParams.get('report_group') ?? '' }));
+  const registry = useApiRead(getReportGroups);
+  const groups = registry.data ?? [];
+  const [confirmGroupChange, setConfirmGroupChange] = useState<CreateAccountRequest>();
   const [modalOpen, setModalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
@@ -82,10 +93,10 @@ export function CoAPage() {
     }
   }
 
-  async function handleSubmit(payload: CreateAccountRequest) {
+  async function saveAccount(payload: CreateAccountRequest, confirm = false) {
     try {
       if (selectedAccount) {
-        await mutation.update(selectedAccount.code, payload);
+        await mutation.update(selectedAccount.code, { ...payload, confirmReportGroupChange: confirm || undefined });
         setSuccessMessage("Akun berhasil diperbarui.");
       } else {
         await mutation.create(payload);
@@ -93,8 +104,12 @@ export function CoAPage() {
       }
       setModalOpen(false);
       refetch();
-    } catch {
-      // Error ditampilkan melalui hook pada modal.
+      setConfirmGroupChange(undefined);
+    } catch (error) {
+      if (!confirm && isAxiosError(error) && error.response?.status === 409 && /confirmReportGroupChange/.test(error.message)) {
+        mutation.clearError();
+        setConfirmGroupChange(payload);
+      }
     }
   }
 
@@ -138,14 +153,18 @@ export function CoAPage() {
         </div>
       )}
 
-      <CoAFilters value={query} onChange={setQuery} />
+      {registry.error && <p role="alert" className="mb-3 text-sm text-rose-700">{registry.error} <button className="underline" onClick={registry.reload}>Muat ulang Report Group</button></p>}
+      <CoAFilters value={query} groups={groups} onChange={setQuery} />
 
       <div>
         {error && (
-          <div className="m-3 bg-[#fff0f0] p-3 text-[#b92323]">{error}</div>
+          <div className="m-3 bg-[#fff0f0] p-3 text-[#b92323]">{error} <button className="underline" onClick={refetch}>Coba lagi</button></div>
         )}
         <CoATable
-          accounts={items}
+          accounts={error ? [] : items}
+          groups={groups}
+          readonly={!canCreate}
+          showBranch={!canCreate && !branchId}
           loading={loading}
           saving={mutation.saving}
           onEdit={openEdit}
@@ -159,19 +178,44 @@ export function CoAPage() {
         />
       </div>
 
-      {modalOpen && (
+      {modalOpen && !canCreate && selectedAccount && <AccountDetails account={selectedAccount} onClose={closeModal} />}
+      {modalOpen && canCreate && (
         <AccountFormModal
           open
+          reportGroups={groups}
           account={selectedAccount}
           saving={mutation.saving}
           error={mutation.error}
           onClose={closeModal}
-          onSubmit={handleSubmit}
+          onSubmit={saveAccount}
         />
       )}
+      {confirmGroupChange && <Modal open title="Ubah Report Group?" maxWidthClass="sm:max-w-md" dismissible={!mutation.saving}
+        onClose={() => setConfirmGroupChange(undefined)}>
+        <p className="text-sm">Pengelompokan dan subtotal pada laporan historis dapat berubah.</p>
+        {mutation.error && <p role="alert" className="mt-2 text-sm text-rose-700">{mutation.error}</p>}
+        <div className="mt-4 flex justify-end gap-3 text-sm"><button disabled={mutation.saving} onClick={() => setConfirmGroupChange(undefined)}>Batal</button>
+          <button disabled={mutation.saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
+            onClick={() => void saveAccount(confirmGroupChange, true)}>Konfirmasi perubahan</button></div>
+      </Modal>}
       {importOpen && canCreate && (
         <AccountImportModal onClose={() => setImportOpen(false)} onSuccess={handleImportSuccess} />
       )}
     </section>
   );
+}
+
+function AccountDetails({ account, onClose }: { account: Account; onClose: () => void }) {
+  const load = useCallback((signal: AbortSignal) => getAccount(account.code, account.branchId, signal), [account.code, account.branchId]);
+  const { data, error, loading, reload } = useApiRead(load);
+  return <Modal open title={account.code + ' · ' + account.name} onClose={onClose} maxWidthClass="sm:max-w-lg">
+    {loading && <p role="status" className="text-sm">Memuat detail akun…</p>}
+    {error && <p role="alert" className="text-sm text-rose-700">{error} <button className="underline" onClick={reload}>Coba lagi</button></p>}
+    {data && <dl className="grid grid-cols-2 gap-3 text-sm">
+      <div><dt className="text-slate-500">Cabang</dt><dd>{data.branch?.name}</dd></div>
+      <div><dt className="text-slate-500">Report Group</dt><dd>{data.reportGroup ?? 'Belum dipetakan'}</dd></div>
+      <div><dt className="text-slate-500">Subkategori</dt><dd>{data.subcategory || '—'}</dd></div>
+      <div><dt className="text-slate-500">Status</dt><dd>{data.status === 'ACTIVE' ? 'Aktif' : 'Nonaktif'}</dd></div>
+    </dl>}
+  </Modal>;
 }

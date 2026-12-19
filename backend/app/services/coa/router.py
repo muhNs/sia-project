@@ -29,6 +29,7 @@ router.add_api_route(
     methods=["GET"],
     response_model=list[AccountOptionResponse],
 )
+router.add_api_route("/report-groups", controller.get_report_groups, methods=["GET"])
 router.add_api_route("/{kode_akun}", controller.get_account_by_id, methods=["GET"])
 router.add_api_route("/{kode_akun}", controller.update_account, methods=["PUT"])
 router.add_api_route(

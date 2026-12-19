@@ -5,6 +5,8 @@ type LazyPage = LazyExoticComponent<ComponentType>;
 
 export const PAGE_COMPONENTS: Record<Exclude<PageId, 'chat'>, LazyPage> = {
   dashboard: lazy(() => import('@/features/dashboard/pages/Dashboard').then((module) => ({ default: module.Dashboard }))),
+  branches: lazy(() => import('@/features/branches/pages/BranchesPage').then((module) => ({ default: module.BranchesPage }))),
+  'journal-references': lazy(() => import('@/features/journal-references/pages/JournalReferencesPage').then((module) => ({ default: module.JournalReferencesPage }))),
   users: lazy(() => import('@/features/users/pages/UserManagementPage').then((module) => ({ default: module.UserManagementPage }))),
   coa: lazy(() => import('@/features/coa/pages/CoAPage').then((module) => ({ default: module.CoAPage }))),
   journals: lazy(() => import('@/features/journals/pages/JournalListPage').then((module) => ({ default: module.JournalListPage }))),

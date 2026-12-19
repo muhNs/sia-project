@@ -9,7 +9,7 @@ from app.services.opening_balance.schemas import OpeningBalanceResponse
 router = APIRouter(
     prefix="/opening-balance",
     tags=["Opening Balance"],
-    dependencies=[Depends(require_roles(UserRole.ACCOUNTANT))],
+    dependencies=[Depends(require_roles(UserRole.ADMIN, UserRole.ACCOUNTANT))],
 )
 
 router.add_api_route(

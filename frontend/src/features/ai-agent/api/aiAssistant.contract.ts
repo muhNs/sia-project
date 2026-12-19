@@ -7,9 +7,10 @@ export interface ApiValidationIssue {
 
 export interface ApiTransaction {
   transaction_id: string;
+  sequence: number;
   description: string;
   transaction_date: string | null;
-  status: string;
+  status: 'PARSED' | 'CLASSIFIED' | 'NEEDS_CLARIFICATION' | 'NEEDS_CORRECTION' | 'VALID' | 'CANCELLED';
   lines: Array<{
     account_code: string;
     account_name: string | null;
@@ -30,6 +31,7 @@ export interface ApiTransaction {
     payment: 'CASH' | 'BANK' | 'PAYABLE' | null;
     bank_name: string | null;
   };
+  reference_ids?: string[];
   llm_origins: Array<Record<string, string>>;
 }
 
@@ -47,6 +49,18 @@ export interface ApiThreadSummary {
 export interface ApiSnapshot extends ApiThreadSummary {
   messages: Array<{ role: 'assistant' | 'user' | 'system'; content: string }>;
   transactions: ApiTransaction[];
+  transaction_summary: {
+    total: number;
+    active: number;
+    cancelled: number;
+    valid: number;
+    needs_clarification: number;
+    needs_correction: number;
+    total_debit: string;
+    total_credit: string;
+    ready: boolean;
+  };
+  affected_transaction_ids?: string[];
   saved_journals: Array<{
     transaction_id: string;
     journal_id: number;
@@ -57,6 +71,12 @@ export interface ApiSnapshot extends ApiThreadSummary {
   waiting_for: string | null;
   can_retry: boolean;
   model_usage: Array<Record<string, string>>;
+}
+
+export interface ApiTransactionSelectionAction {
+  action: 'cancel_transaction' | 'restore_transaction';
+  proposal_version: number;
+  transaction_ids: string[];
 }
 
 export interface ApiThreadPage {

@@ -1,3 +1,4 @@
+import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
 import { Eye, LockKeyhole, Pencil, Send, Trash2 } from 'lucide-react';
 import type { Journal } from '../types/journal.types';
 import { formatJournalDate, getJournalTotals, journalNumber } from '../journal.helpers';
@@ -5,6 +6,7 @@ import { JournalStatusBadge } from './JournalStatusBadge';
 
 interface JournalTableProps {
   journals: Journal[];
+  showBranch?: boolean;
   onView: (journal: Journal) => void;
   onEdit: (journal: Journal) => void;
   onPost: (journal: Journal) => void;
@@ -15,6 +17,7 @@ interface JournalTableProps {
 
 export function JournalTable({
   journals,
+  showBranch,
   onView,
   onEdit,
   onPost,
@@ -29,8 +32,8 @@ export function JournalTable({
       </div>
     );
   }
-  const totalDebit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).debit, 0);
-  const totalCredit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).credit, 0);
+  const totalDebit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).debit, 0n);
+  const totalCredit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).credit, 0n);
   const actionStyle = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500';
 
   return (
@@ -40,12 +43,13 @@ export function JournalTable({
       aria-label="Daftar jurnal umum"
       tabIndex={0}
     >
-      <table className="w-full min-w-[1080px] border-collapse text-left text-[11px] text-[#303963]">
+      <table className="w-full min-w-[1080px] border-collapse text-left text-[13px] text-[#303963]">
         <caption className="sr-only">Daftar jurnal umum dan rincian debit kredit per transaksi</caption>
         <thead className="bg-[linear-gradient(110deg,#f1f2fa,#edf0f8)] text-[#172033]">
           <tr>
             <th scope="col" className="whitespace-nowrap px-3 py-3.5">Tanggal</th>
             <th scope="col" className="whitespace-nowrap px-3 py-3.5">Kode Transaksi</th>
+            {showBranch && <th scope="col" className="px-3 py-3.5">Cabang</th>}
             <th scope="col" className="min-w-[145px] px-3 py-3.5">Deskripsi</th>
             <th scope="col" className="min-w-[145px] px-3 py-3.5">Akun</th>
             <th scope="col" className="px-3 py-3.5 text-right">Debit</th>
@@ -63,12 +67,13 @@ export function JournalTable({
                   <>
                     <td rowSpan={journal.lines.length} className="whitespace-nowrap px-3 py-3.5 align-top text-[#64708b]">{formatJournalDate(journal.transactionDate)}</td>
                     <td rowSpan={journal.lines.length} className="px-3 py-3.5 align-top"><button type="button" onClick={() => onView(journal)} className="font-semibold text-[#304cff] hover:underline">{journal.transactionCode}</button>{journal.type === 'OPENING' && <span className="mt-1.5 block text-[10px] text-[#78829c]">Saldo awal</span>}</td>
+                    {showBranch && <td rowSpan={journal.lines.length} className="px-3 py-3.5 align-top">{journal.branch?.code} · {journal.branch?.name}</td>}
                     <td rowSpan={journal.lines.length} className="px-3 py-3.5 align-top leading-5 text-[#303963]">{journal.description}</td>
                   </>
                 )}
                 <td className="px-3 py-2.5"><p className="font-medium text-[#172033]">{line.accountName}</p><p className="mt-1 text-[10px] text-[#78829c]">{line.accountCode}</p></td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#172033]">{line.debit ? journalNumber.format(line.debit) : '—'}</td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#172033]">{line.credit ? journalNumber.format(line.credit) : '—'}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#172033]">{formatLedgerCurrency(String(line.debit), true).replace(/^Rp /, '')}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#172033]">{formatLedgerCurrency(String(line.credit), true).replace(/^Rp /, '')}</td>
                 {index === 0 && (
                   <>
                     <td rowSpan={journal.lines.length} className="px-3 py-3.5 align-top"><JournalStatusBadge status={journal.status} /></td>
@@ -99,7 +104,7 @@ export function JournalTable({
           </tbody>
         ))}
         <tfoot className="border-t border-[#dce2f4] bg-[#f8f9fd] font-semibold text-[#172033]">
-          <tr><th scope="row" colSpan={4} className="px-3 py-3.5">Total halaman ini (Rp)</th><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalDebit)}</td><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalCredit)}</td><td colSpan={3} /></tr>
+          <tr><th scope="row" colSpan={showBranch ? 5 : 4} className="px-3 py-3.5">Total halaman ini (Rp)</th><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalDebit)}</td><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalCredit)}</td><td colSpan={3} /></tr>
         </tfoot>
       </table>
     </div>

@@ -5,8 +5,10 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database.models.account import Account
+from app.database.models.branch import Branch
 from app.database.models.enums import JournalType, NormalBalance
 from app.database.models.journal import POSTED_JOURNAL_FILTER, Journal, JournalDetail
+from app.services.branches.schemas import BranchSummary
 from app.services.ledger.schemas import (
     LedgerAccount,
     LedgerEntry,
@@ -35,13 +37,14 @@ def _display_balance(net: Decimal, normal: NormalBalance) -> tuple[Decimal, Norm
     return value, side
 
 
-def _base_rows(account_code: str):
+def _base_rows(account: Account):
     return (
         select(JournalDetail, Journal, Account)
-        .join(Journal, Journal.id == JournalDetail.journal_id)
-        .join(Account, Account.kode_akun == JournalDetail.kode_akun)
+        .join(Journal, and_(Journal.id == JournalDetail.journal_id, Journal.branch_id == JournalDetail.branch_id))
+        .join(Account, and_(Account.id == JournalDetail.account_id, Account.branch_id == JournalDetail.branch_id))
         .where(
-            JournalDetail.kode_akun == account_code,
+            JournalDetail.branch_id == account.branch_id,
+            JournalDetail.account_id == account.id,
             POSTED_JOURNAL_FILTER,
         )
     )
@@ -74,15 +77,17 @@ def _order_columns():
     )
 
 
-def get_ledger(db: Session, query: LedgerQuery, *, export_all: bool = False) -> LedgerResponse:
+def get_ledger(db: Session, query: LedgerQuery, branch: Branch, *, export_all: bool = False) -> LedgerResponse:
     # One read transaction is supplied by the request-scoped Session. All calculations
     # below use the same transaction snapshot on InnoDB's default isolation level.
-    account = db.scalar(select(Account).where(Account.kode_akun == query.account_code))
+    account = db.scalar(select(Account).where(
+        Account.branch_id == branch.id, Account.kode_akun == query.account_code,
+    ))
     if account is None:
         raise LedgerAccountNotFoundError("Akun tidak ditemukan.")
 
     opening_row = db.execute(
-        _base_rows(query.account_code).where(_opening_condition(query)).with_only_columns(
+        _base_rows(account).where(_opening_condition(query)).with_only_columns(
             func.coalesce(func.sum(JournalDetail.debit - JournalDetail.kredit), 0)
         )
     ).scalar_one()
@@ -90,7 +95,7 @@ def get_ledger(db: Session, query: LedgerQuery, *, export_all: bool = False) -> 
 
     mutation_filter = _mutation_condition(query)
     totals = db.execute(
-        _base_rows(query.account_code).where(mutation_filter).with_only_columns(
+        _base_rows(account).where(mutation_filter).with_only_columns(
             func.coalesce(func.sum(JournalDetail.debit), 0),
             func.coalesce(func.sum(JournalDetail.kredit), 0),
             func.count(JournalDetail.id),
@@ -102,7 +107,7 @@ def get_ledger(db: Session, query: LedgerQuery, *, export_all: bool = False) -> 
     total_pages = (total_items + query.page_size - 1) // query.page_size if total_items else 0
 
     statement = (
-        _base_rows(query.account_code)
+        _base_rows(account)
         .where(mutation_filter)
         .order_by(*_order_columns())
     )
@@ -123,7 +128,7 @@ def get_ledger(db: Session, query: LedgerQuery, *, export_all: bool = False) -> 
             and_(Journal.tanggal == first_journal.tanggal, first_priority == (0 if first_journal.jenis_jurnal == JournalType.OPENING else 1), Journal.id == first_journal.id, JournalDetail.line_no < first_detail.line_no),
         )
         prior = db.execute(
-            _base_rows(query.account_code).where(mutation_filter, before_first).with_only_columns(
+            _base_rows(account).where(mutation_filter, before_first).with_only_columns(
                 func.coalesce(func.sum(JournalDetail.debit - JournalDetail.kredit), 0)
             )
         ).scalar_one()
@@ -155,7 +160,9 @@ def get_ledger(db: Session, query: LedgerQuery, *, export_all: bool = False) -> 
         opening_net + total_debit - total_credit, account.saldo_normal
     )
     return LedgerResponse(
+        branch=BranchSummary.model_validate(branch),
         account=LedgerAccount(
+            id=account.id,
             code=account.kode_akun,
             name=account.nama_akun,
             normal_balance=account.saldo_normal,

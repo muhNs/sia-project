@@ -9,10 +9,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import get_settings
 from app.database.models.account import Account
+from app.database.models.branch import Branch
 from app.database.models.enums import (
     AccountStatus,
     JournalNumberMode,
@@ -28,10 +29,13 @@ from app.database.models.journal import (
     JournalIdempotency,
 )
 from app.database.models.user import User
+from app.middleware.branch_scope import BranchScope, branch_condition, lock_accountant_branch
+from app.services.branches.service import accounting_config
 from app.services.journals.schemas import (
     CreateJournalBatchRequest,
     CreateJournalBatchResponse,
     JournalDraftPayload,
+    JournalLineInput,
     JournalListQuery,
 )
 
@@ -79,12 +83,16 @@ def _business_date() -> date:
 
 
 def _amounts(payload: JournalDraftPayload, *, journal_index: int | None = None) -> None:
+    validate_journal_lines(payload.lines, journal_index=journal_index)
+
+
+def validate_journal_lines(lines: Sequence[JournalLineInput], *, journal_index: int | None = None) -> None:
     total_debit = Decimal("0.00")
     total_credit = Decimal("0.00")
     debit_accounts: set[str] = set()
     credit_accounts: set[str] = set()
     prefix = f"Jurnal {journal_index + 1}: " if journal_index is not None else ""
-    for line_index, line in enumerate(payload.lines):
+    for line_index, line in enumerate(lines):
         debit = Decimal(line.debit)
         credit = Decimal(line.credit)
         if (debit > 0) == (credit > 0):
@@ -113,9 +121,10 @@ def _amounts(payload: JournalDraftPayload, *, journal_index: int | None = None) 
 def _lock_and_validate_accounts(
     db: Session,
     payloads: Sequence[JournalDraftPayload],
+    branch_id: int,
 ) -> dict[str, Account]:
     codes = sorted({line.account_code for payload in payloads for line in payload.lines})
-    by_code = _lock_accounts(db, codes)
+    by_code = _lock_accounts(db, codes, branch_id)
     for journal_index, payload in enumerate(payloads):
         _amounts(payload, journal_index=journal_index if len(payloads) > 1 else None)
         for line_index, line in enumerate(payload.lines):
@@ -128,24 +137,23 @@ def _lock_and_validate_accounts(
     return by_code
 
 
-def validate_journal_proposal(db: Session, payload: JournalDraftPayload) -> None:
+def validate_journal_proposal(db: Session, payload: JournalDraftPayload, branch_id: int) -> None:
     """Validate one proposed journal with the same rules used when saving."""
-    _lock_and_validate_accounts(db, [payload])
+    _lock_and_validate_accounts(db, [payload], branch_id)
 
 
-def _lock_accounts(db: Session, codes: Sequence[str]) -> dict[str, Account]:
+def _lock_accounts(db: Session, codes: Sequence[str], branch_id: int) -> dict[str, Account]:
     accounts = db.scalars(
         select(Account)
-        .where(Account.kode_akun.in_(codes))
+        .where(Account.branch_id == branch_id, Account.kode_akun.in_(codes))
         .order_by(Account.kode_akun)
         .with_for_update()
     ).all()
     return {account.kode_akun: account for account in accounts}
 
 
-def classify_transaction_code(payload: JournalDraftPayload) -> str:
+def classify_transaction_code(payload: JournalDraftPayload, cash_codes: set[str]) -> str:
     """Klasifikasikan nomor berdasarkan mutasi kode kas/bank yang eksplisit."""
-    cash_codes = set(get_settings().journal_cash_bank_account_codes)
     net: defaultdict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
     for line in payload.lines:
         if line.account_code in cash_codes:
@@ -163,11 +171,12 @@ def classify_transaction_code(payload: JournalDraftPayload) -> str:
     return "GEN"
 
 
-def _ensure_sequence_rows(db: Session, creation_date: date, code_types: set[str]) -> None:
+def _ensure_sequence_rows(db: Session, creation_date: date, code_types: set[str], branch_id: int) -> None:
     table = JournalCodeSequence.__table__
     dialect = db.get_bind().dialect.name
     for code_type in sorted(code_types):
         values = {
+            "branch_id": branch_id,
             "tanggal_pembuatan": creation_date,
             "tipe_kode": code_type,
             "last_value": 0,
@@ -182,12 +191,13 @@ def _ensure_sequence_rows(db: Session, creation_date: date, code_types: set[str]
             from sqlalchemy.dialects.sqlite import insert as dialect_insert
 
             statement = dialect_insert(table).values(**values).on_conflict_do_nothing(
-                index_elements=["tanggal_pembuatan", "tipe_kode"]
+                index_elements=["branch_id", "tanggal_pembuatan", "tipe_kode"]
             )
             db.execute(statement)
         else:
             existing = db.scalar(
                 select(JournalCodeSequence.id).where(
+                    JournalCodeSequence.branch_id == branch_id,
                     JournalCodeSequence.tanggal_pembuatan == creation_date,
                     JournalCodeSequence.tipe_kode == code_type,
                 )
@@ -201,11 +211,13 @@ def _locked_sequences(
     db: Session,
     creation_date: date,
     code_types: set[str],
+    branch_id: int,
 ) -> dict[str, JournalCodeSequence]:
-    _ensure_sequence_rows(db, creation_date, code_types)
+    _ensure_sequence_rows(db, creation_date, code_types, branch_id)
     rows = db.scalars(
         select(JournalCodeSequence)
         .where(
+            JournalCodeSequence.branch_id == branch_id,
             JournalCodeSequence.tanggal_pembuatan == creation_date,
             JournalCodeSequence.tipe_kode.in_(sorted(code_types)),
         )
@@ -233,7 +245,7 @@ def _next_code(
 def _assert_manageable(journal: Journal, actor: User) -> None:
     if journal.jenis_jurnal != JournalType.GENERAL:
         raise JournalConflictError("Hanya jurnal GENERAL yang dapat dikelola layanan ini.")
-    if actor.role == UserRole.ACCOUNTANT and journal.created_by != actor.id:
+    if actor.role != UserRole.ACCOUNTANT or journal.created_by != actor.id:
         raise JournalAccessError("ACCOUNTANT hanya dapat mengelola jurnal miliknya.")
 
 
@@ -246,24 +258,19 @@ def _journal_options():
     return selectinload(Journal.details).selectinload(JournalDetail.account)
 
 
-def get_journal(db: Session, journal_id: int, *, for_update: bool = False) -> Journal:
+def get_journal(db: Session, journal_id: int, scope: BranchScope, *, for_update: bool = False) -> Journal:
     statement = (
         select(Journal)
-        .where(Journal.id == journal_id)
-        .options(_journal_options())
+        .where(Journal.id == journal_id, branch_condition(Journal.branch_id, scope))
     )
     if for_update:
-        statement = statement.with_for_update()
-    journal = db.scalar(statement.execution_options(populate_existing=for_update))
+        statement = statement.options(joinedload(Journal.details).joinedload(JournalDetail.account))
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    else:
+        statement = statement.options(_journal_options())
+    journal = db.execute(statement).unique().scalar_one_or_none()
     if journal is None:
         raise JournalNotFoundError("Jurnal tidak ditemukan.")
-    if for_update:
-        db.scalars(
-            select(JournalDetail.id)
-            .where(JournalDetail.journal_id == journal_id)
-            .order_by(JournalDetail.line_no)
-            .with_for_update()
-        ).all()
     return journal
 
 
@@ -271,12 +278,10 @@ def _filter_conditions(query: JournalListQuery) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if query.search:
         detail_match = Journal.details.any(
-            or_(
-                JournalDetail.kode_akun.icontains(query.search, autoescape=True),
-                JournalDetail.account.has(
-                    Account.nama_akun.icontains(query.search, autoescape=True)
-                ),
-            )
+            JournalDetail.account.has(or_(
+                Account.kode_akun.icontains(query.search, autoescape=True),
+                Account.nama_akun.icontains(query.search, autoescape=True),
+            ))
         )
         conditions.append(
             or_(
@@ -295,7 +300,7 @@ def _filter_conditions(query: JournalListQuery) -> list[ColumnElement[bool]]:
         conditions.append(Journal.sumber == query.source)
     if query.account_code:
         conditions.append(
-            Journal.details.any(JournalDetail.kode_akun == query.account_code)
+            Journal.details.any(JournalDetail.account.has(Account.kode_akun == query.account_code))
         )
     return conditions
 
@@ -303,10 +308,11 @@ def _filter_conditions(query: JournalListQuery) -> list[ColumnElement[bool]]:
 def list_journals(
     db: Session,
     query: JournalListQuery,
+    scope: BranchScope,
     *,
     export_all: bool = False,
 ) -> tuple[Sequence[Journal], int, int, int]:
-    conditions = _filter_conditions(query)
+    conditions = [branch_condition(Journal.branch_id, scope), *_filter_conditions(query)]
     total = db.scalar(select(func.count()).select_from(Journal).where(*conditions)) or 0
     status_rows = db.execute(
         select(Journal.status, func.count())
@@ -333,19 +339,22 @@ def list_journals(
 
 def _existing_idempotency(
     db: Session,
+    branch_id: int,
     actor_id: int,
     key: str,
 ) -> JournalIdempotency | None:
     return db.scalar(
         select(JournalIdempotency).where(
+            JournalIdempotency.branch_id == branch_id,
             JournalIdempotency.user_id == actor_id,
             JournalIdempotency.operation == "CREATE_BATCH",
             JournalIdempotency.idempotency_key == key,
-        )
+        ).with_for_update()
     )
 
 
 def _replay(
+    db: Session,
     record: JournalIdempotency,
     payload_hash: str,
 ) -> CreateJournalBatchResponse:
@@ -355,7 +364,14 @@ def _replay(
         )
     if record.response_json is None:
         raise JournalConflictError("Request dengan Idempotency-Key ini sedang diproses.")
-    return CreateJournalBatchResponse.model_validate_json(record.response_json)
+    result = CreateJournalBatchResponse.model_validate_json(record.response_json)
+    scoped_ids = set(db.scalars(
+        select(Journal.id).where(Journal.branch_id == record.branch_id, Journal.id.in_(result.journal_ids))
+        .with_for_update(read=True)
+    ))
+    if scoped_ids != set(result.journal_ids):
+        raise JournalConflictError("Hasil permintaan sebelumnya tidak tersedia di cabang ini.")
+    return result
 
 
 def create_journal_batch(
@@ -371,21 +387,23 @@ def create_journal_batch(
     if not key or len(key) > 128:
         raise JournalValidationError("Idempotency-Key wajib diisi dan maksimal 128 karakter.")
     fingerprint = _payload_hash(payload)
-    existing = _existing_idempotency(db, actor.id, key)
-    if existing is not None:
-        return _replay(existing, fingerprint)
-
-    record = JournalIdempotency(
-        user_id=actor.id,
-        operation="CREATE_BATCH",
-        idempotency_key=key,
-        payload_hash=fingerprint,
-        response_json=None,
-    )
     try:
+        branch = lock_accountant_branch(db, actor)
+        branch_id = branch.id
+        existing = _existing_idempotency(db, branch_id, actor.id, key)
+        if existing is not None:
+            result = _replay(db, existing, fingerprint)
+            if commit:
+                db.commit()
+            return result
+        record = JournalIdempotency(
+            branch_id=branch_id, user_id=actor.id, operation="CREATE_BATCH",
+            idempotency_key=key, payload_hash=fingerprint, response_json=None,
+        )
         db.add(record)
         db.flush()
-        _lock_and_validate_accounts(db, payload.journals)
+        accounts = _lock_and_validate_accounts(db, payload.journals, branch_id)
+        cash_codes = set(accounting_config(branch).journal_cash_bank_account_codes)
 
         manual_codes = [_normalized_code(item.transaction_code) for item in payload.journals]
         nonempty_manual = [code for code in manual_codes if code]
@@ -394,7 +412,8 @@ def create_journal_batch(
 
         existing_codes = {
             code.upper()
-            for code in db.scalars(select(Journal.nomor_jurnal)).all()
+            for code in db.scalars(select(Journal.nomor_jurnal).where(Journal.branch_id == branch_id)
+                                   .with_for_update(read=True)).all()
         }
         duplicates = existing_codes.intersection(nonempty_manual)
         if duplicates:
@@ -404,12 +423,12 @@ def create_journal_batch(
 
         creation_date = _business_date()
         auto_types = {
-            classify_transaction_code(item)
+            classify_transaction_code(item, cash_codes)
             for item, code in zip(payload.journals, manual_codes, strict=True)
             if not code
         }
         sequences = (
-            _locked_sequences(db, creation_date, auto_types) if auto_types else {}
+            _locked_sequences(db, creation_date, auto_types, branch_id) if auto_types else {}
         )
         used_codes = existing_codes | set(nonempty_manual)
         created: list[Journal] = []
@@ -419,10 +438,11 @@ def create_journal_batch(
                 code = manual_code
                 mode = JournalNumberMode.MANUAL
             else:
-                code_type = classify_transaction_code(item)
+                code_type = classify_transaction_code(item, cash_codes)
                 code = _next_code(sequences[code_type], creation_date, used_codes)
                 mode = JournalNumberMode.AUTO
             journal = Journal(
+                branch_id=branch_id,
                 nomor_jurnal=code,
                 tanggal=item.transaction_date,
                 deskripsi=item.description,
@@ -437,9 +457,10 @@ def create_journal_batch(
             db.add_all(
                 [
                     JournalDetail(
+                        branch_id=branch_id,
                         journal_id=journal.id,
                         line_no=index,
-                        kode_akun=line.account_code,
+                        account_id=accounts[line.account_code].id,
                         debit=Decimal(line.debit),
                         kredit=Decimal(line.credit),
                     )
@@ -453,6 +474,7 @@ def create_journal_batch(
             created=len(created),
             journal_ids=[journal.id for journal in created],
             transaction_codes=codes,
+            cash_classification_configured=bool(cash_codes),
         )
         record.response_json = result.model_dump_json(by_alias=True)
         if commit:
@@ -466,9 +488,6 @@ def create_journal_batch(
         raise
     except IntegrityError as exc:
         db.rollback()
-        replay = _existing_idempotency(db, actor.id, key)
-        if replay is not None:
-            return _replay(replay, fingerprint)
         raise JournalConflictError(
             "Nomor jurnal atau Idempotency-Key berbenturan dengan request lain."
         ) from exc
@@ -477,12 +496,13 @@ def create_journal_batch(
         raise
 
 
-def _manual_code_available(db: Session, code: str, journal_id: int) -> None:
+def _manual_code_available(db: Session, code: str, journal_id: int, branch_id: int) -> None:
     duplicate = db.scalar(
         select(Journal.id).where(
+            Journal.branch_id == branch_id,
             Journal.id != journal_id,
             func.upper(Journal.nomor_jurnal) == code,
-        )
+        ).with_for_update(read=True)
     )
     if duplicate is not None:
         raise JournalConflictError(f"Nomor jurnal {code} sudah digunakan.")
@@ -495,28 +515,32 @@ def update_journal(
     actor: User,
 ) -> Journal:
     try:
-        _lock_and_validate_accounts(db, [payload])
-        journal = get_journal(db, journal_id, for_update=True)
+        branch = lock_accountant_branch(db, actor)
+        journal = get_journal(db, journal_id, branch, for_update=True)
         _assert_manageable(journal, actor)
         ensure_journal_editable(journal)
+        accounts = _lock_and_validate_accounts(db, [payload], branch.id)
 
         if journal.numbering_mode == JournalNumberMode.MANUAL:
             code = _normalized_code(payload.transaction_code)
             if not code:
                 raise JournalValidationError("Nomor jurnal manual tidak boleh kosong saat diedit.")
-            _manual_code_available(db, code, journal.id)
+            _manual_code_available(db, code, journal.id, branch.id)
             journal.nomor_jurnal = code
         journal.tanggal = payload.transaction_date
         journal.deskripsi = payload.description
 
-        db.execute(delete(JournalDetail).where(JournalDetail.journal_id == journal.id))
+        db.execute(delete(JournalDetail).where(
+            JournalDetail.branch_id == branch.id, JournalDetail.journal_id == journal.id,
+        ))
         db.flush()
         db.add_all(
             [
                 JournalDetail(
+                    branch_id=branch.id,
                     journal_id=journal.id,
                     line_no=index,
-                    kode_akun=line.account_code,
+                    account_id=accounts[line.account_code].id,
                     debit=Decimal(line.debit),
                     kredit=Decimal(line.credit),
                 )
@@ -533,22 +557,19 @@ def update_journal(
     except Exception:
         db.rollback()
         raise
-    return get_journal(db, journal_id)
+    return get_journal(db, journal_id, branch)
 
 
 def delete_journal(db: Session, journal_id: int, actor: User) -> None:
     try:
-        snapshot = get_journal(db, journal_id)
-        expected_codes = sorted({detail.kode_akun for detail in snapshot.details})
-        _lock_accounts(db, expected_codes)
-        journal = get_journal(db, journal_id, for_update=True)
-        actual_codes = sorted({detail.kode_akun for detail in journal.details})
-        if actual_codes != expected_codes:
-            raise JournalConflictError("Detail jurnal berubah; ulangi request.")
+        branch = lock_accountant_branch(db, actor)
+        journal = get_journal(db, journal_id, branch, for_update=True)
         _assert_manageable(journal, actor)
         if journal.status != JournalStatus.DRAFT:
             raise JournalConflictError("Hanya jurnal DRAFT yang dapat dihapus.")
-        db.execute(delete(JournalDetail).where(JournalDetail.journal_id == journal.id))
+        db.execute(delete(JournalDetail).where(
+            JournalDetail.branch_id == branch.id, JournalDetail.journal_id == journal.id,
+        ))
         db.delete(journal)
         db.commit()
     except (JournalConflictError, JournalValidationError, JournalAccessError):
@@ -561,11 +582,12 @@ def delete_journal(db: Session, journal_id: int, actor: User) -> None:
 
 def post_journal(db: Session, journal_id: int, actor: User) -> Journal:
     try:
-        snapshot = get_journal(db, journal_id)
+        branch = lock_accountant_branch(db, actor)
+        snapshot = get_journal(db, journal_id, branch, for_update=True)
         _assert_manageable(snapshot, actor)
         if snapshot.status == JournalStatus.POSTED:
             db.rollback()
-            return get_journal(db, journal_id)
+            return get_journal(db, journal_id, branch)
         payload = JournalDraftPayload(
             transactionCode=snapshot.nomor_jurnal,
             transactionDate=snapshot.tanggal,
@@ -579,17 +601,8 @@ def post_journal(db: Session, journal_id: int, actor: User) -> Journal:
                 for detail in snapshot.details
             ],
         )
-        _lock_and_validate_accounts(db, [payload])
-        journal = get_journal(db, journal_id, for_update=True)
-        if sorted(detail.kode_akun for detail in journal.details) != sorted(
-            detail.kode_akun for detail in snapshot.details
-        ):
-            raise JournalConflictError("Detail jurnal berubah; ulangi request.")
-        _assert_manageable(journal, actor)
-        if journal.status == JournalStatus.POSTED:
-            db.rollback()
-            return get_journal(db, journal_id)
-        journal.status = JournalStatus.POSTED
+        _lock_and_validate_accounts(db, [payload], branch.id)
+        snapshot.status = JournalStatus.POSTED
         db.commit()
     except (JournalConflictError, JournalValidationError, JournalAccessError):
         db.rollback()
@@ -597,4 +610,4 @@ def post_journal(db: Session, journal_id: int, actor: User) -> Journal:
     except Exception:
         db.rollback()
         raise
-    return get_journal(db, journal_id)
+    return get_journal(db, journal_id, branch)

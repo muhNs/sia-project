@@ -1,3 +1,4 @@
+import { MappingNotice } from '../components/MappingNotice'
 import { useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { localDate } from '@/shared/money'
@@ -18,7 +19,7 @@ export function Neraca() {
   const output = data && report ? {
     report,
     documentRef,
-    filename: `neraca-${data.asOf}.csv`,
+    filename: `neraca-${data.branch ? data.branch.code + '-' : ''}${data.asOf}.csv`,
   } : null
 
   function apply() {
@@ -45,7 +46,8 @@ export function Neraca() {
       {input !== applied && <p className="text-xs text-slate-500">Perubahan tanggal belum diterapkan.</p>}
       {filterError && <p role="alert" className="rounded-lg border border-red-100 bg-red-50 p-3 text-xs text-red-700">{filterError}</p>}
 
-      {data && (
+      {data?.mappingIncomplete && <MappingNotice count={data.unmappedAccountCount} />}
+      {!!data?.journalCount && (
         <ReportSummaryCards items={[
           { label: 'Total Aset', amountMinor: data.totalAssetsMinor, detail: 'Sumber daya yang dimiliki perusahaan' },
           { label: 'Total Liabilitas', amountMinor: data.totalLiabilitiesMinor, detail: 'Kewajiban perusahaan kepada pihak lain' },

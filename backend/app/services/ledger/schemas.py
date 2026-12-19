@@ -8,6 +8,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.database.models.enums import AccountStatus, JournalType, NormalBalance
+from app.services.branches.schemas import BranchSummary
 
 
 def _to_camel(value: str) -> str:
@@ -25,6 +26,7 @@ class CamelModel(BaseModel):
 
 
 class LedgerQuery(CamelModel):
+    branch_id: str | None = Field(default=None, max_length=20)
     account_code: str = Field(min_length=1, max_length=20)
     date_from: date
     date_to: date
@@ -53,6 +55,7 @@ class LedgerQuery(CamelModel):
 
 
 class LedgerAccount(CamelModel):
+    id: int
     code: str
     name: str
     normal_balance: NormalBalance
@@ -95,6 +98,7 @@ class LedgerPagination(CamelModel):
 
 
 class LedgerResponse(CamelModel):
+    branch: BranchSummary
     account: LedgerAccount
     period: LedgerPeriod
     summary: LedgerSummary
@@ -103,6 +107,7 @@ class LedgerResponse(CamelModel):
 
 
 class LedgerExportResponse(CamelModel):
+    branch: BranchSummary
     account: LedgerAccount
     period: LedgerPeriod
     summary: LedgerSummary

@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.database.models.enums import JournalSource, JournalStatus, JournalType
+from app.services.branches.schemas import BranchSummary
 
 
 _DECIMAL_PATTERN = re.compile(r"^(?:0|[1-9]\d{0,16})(?:\.\d{1,2})?$")
@@ -71,8 +72,9 @@ class CreateJournalBatchRequest(CamelModel):
 
 
 class JournalListQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
+    branch_id: str | None = Field(default=None, alias="branchId", max_length=20)
     search: str | None = Field(default=None, max_length=100)
     date_from: date | None = None
     date_to: date | None = None
@@ -92,6 +94,7 @@ class JournalListQuery(BaseModel):
 
 class JournalLineResponse(CamelModel):
     id: int
+    account_id: int
     account_code: str
     account_name: str
     debit: str
@@ -100,6 +103,8 @@ class JournalLineResponse(CamelModel):
 
 class JournalResponse(CamelModel):
     id: int
+    branch_id: int
+    branch: BranchSummary
     transaction_code: str
     transaction_date: date
     description: str
@@ -121,6 +126,8 @@ class JournalResponse(CamelModel):
     def from_journal(cls, journal: Any) -> "JournalResponse":
         return cls(
             id=journal.id,
+            branch_id=journal.branch_id,
+            branch=BranchSummary.model_validate(journal.branch),
             transaction_code=journal.nomor_jurnal,
             transaction_date=journal.tanggal,
             description=journal.deskripsi,
@@ -132,6 +139,7 @@ class JournalResponse(CamelModel):
             lines=[
                 JournalLineResponse(
                     id=detail.id,
+                    account_id=detail.account_id,
                     account_code=detail.kode_akun,
                     account_name=detail.account.nama_akun,
                     debit=format(detail.debit, ".2f"),
@@ -155,3 +163,4 @@ class CreateJournalBatchResponse(CamelModel):
     created: int
     journal_ids: list[int]
     transaction_codes: list[str]
+    cash_classification_configured: bool | None = None

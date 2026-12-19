@@ -6,12 +6,13 @@ from typing import Literal
 
 from pydantic import Field
 
+from app.services.branches.schemas import BranchSummary
 from app.services.reports.schemas import ReportAmount, ReportModel
 
 
 class DashboardQuery(ReportModel):
     period: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
-    branch_id: str = Field(default="all", min_length=1, max_length=64)
+    branch_id: str | None = Field(default=None, min_length=1, max_length=20)
     category_id: str = Field(default="all", min_length=1, max_length=80)
     transaction_limit: int = Field(default=5, ge=1, le=20)
 
@@ -57,7 +58,7 @@ class Period(EffectiveDates):
 
 
 class EffectiveFilters(ReportModel):
-    branch_id: Literal["all"] = "all"
+    branch_id: str
     category_id: str
     transaction_limit: int
 
@@ -74,7 +75,8 @@ class CategoryOption(FilterOption):
 class DashboardFiltersResponse(ReportModel):
     default_period: str = Field(examples=["2026-12"])
     timezone: str
-    branch_filter_enabled: Literal[False] = False
+    branch_id: str
+    branch_filter_enabled: bool
     branches: list[FilterOption]
     categories: list[CategoryOption]
 
@@ -191,11 +193,13 @@ class DashboardMetadata(ReportModel):
     profit_loss_journal_count: int
     balance_sheet_journal_count: int
     transaction_match_count: int
+    mapping_incomplete: bool
     unmapped_account_counts: UnmappedAccountCounts
 
 
 class DashboardResponse(ReportModel):
     entity: str
+    branch: BranchSummary
     currency: Literal["IDR"] = "IDR"
     timezone: str
     period: Period
@@ -208,3 +212,18 @@ class DashboardResponse(ReportModel):
     recent_transactions: RecentTransactions
     recent_ai_activity: RecentAiActivity
     metadata: DashboardMetadata
+
+
+class BranchDashboardSummary(ReportModel):
+    branch: BranchSummary
+    active: bool
+    coverage: Widget
+    journal_count: int
+    revenue: ReportAmount | None
+    expenses: ReportAmount | None
+    net_profit: ReportAmount | None
+
+
+class BranchesDashboardResponse(ReportModel):
+    period: Period
+    items: list[BranchDashboardSummary]

@@ -1,10 +1,11 @@
 import { PageShell } from '@/components/layout/PageShell';
 import { Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ConfirmUserStatusDialog } from '../components/ConfirmUserStatusDialog';
 import { UserFilters } from '../components/UserFilters';
 import { UserFormModal } from '../components/UserFormModal';
 import { UserPagination } from '../components/UserPagination';
+import { ResetUserPasswordDialog } from '../components/ResetUserPasswordDialog';
 import { UserTable } from '../components/UserTable';
 import { useUserMutation } from '../hooks/useUserMutation';
 import { useUsers } from '../hooks/useUsers';
@@ -26,10 +27,10 @@ export function UserManagementPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [statusUser, setStatusUser] = useState<User | null>(null);
+  const [resetUser, setResetUser] = useState<User | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const stableFilters = useMemo(() => filters, [filters]);
-  const { data, isLoading, error, refetch } = useUsers(stableFilters);
+  const { data, isLoading, error, refetch } = useUsers(filters);
   const mutation = useUserMutation();
 
   function openCreate() {
@@ -62,7 +63,8 @@ export function UserManagementPage() {
   async function handleToggleStatus() {
     if (!statusUser) return;
     const nextStatus = statusUser.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    await mutation.updateStatus(statusUser.id, { status: nextStatus });
+    try { await mutation.updateStatus(statusUser.id, { status: nextStatus }); }
+    catch { return; }
     setNotice(
       nextStatus === 'ACTIVE'
         ? 'Pengguna berhasil diaktifkan.'
@@ -95,7 +97,7 @@ export function UserManagementPage() {
 
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error}
+          {error} <button type="button" className="underline" onClick={refetch}>Coba lagi</button>
         </div>
       )}
 
@@ -105,7 +107,8 @@ export function UserManagementPage() {
         users={data.items}
         isLoading={isLoading}
         onEdit={openEdit}
-        onToggleStatus={setStatusUser}
+        onToggleStatus={(user) => { mutation.clearError(); setStatusUser(user); }}
+        onResetPassword={setResetUser}
       />
 
       <div className="flex flex-col gap-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
@@ -134,8 +137,14 @@ export function UserManagementPage() {
         onUpdate={handleUpdate}
       />}
 
+      {resetUser && <ResetUserPasswordDialog user={resetUser} onClose={() => setResetUser(null)} onComplete={() => {
+        setResetUser(null);
+        setNotice('Password diperbarui dan sesi pengguna telah dicabut.');
+      }} />}
+
       <ConfirmUserStatusDialog
         user={statusUser}
+        error={mutation.error}
         isSubmitting={mutation.isSubmitting}
         onClose={() => setStatusUser(null)}
         onConfirm={handleToggleStatus}

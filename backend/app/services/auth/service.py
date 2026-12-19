@@ -21,6 +21,8 @@ from app.core.security import (
     verify_password,
 )
 from app.database.models.auth_session import AuthSession
+from app.database.models.branch import Branch
+from app.database.models.enums import UserRole
 from app.database.models.user import User
 from app.services.auth.schemas import LoginRequest
 
@@ -77,38 +79,33 @@ def _trim_attempts(attempts: deque[float], now: float, window: int) -> None:
         attempts.popleft()
 
 
-def _check_login_limit(email: str, ip_address: str) -> None:
-    settings = get_settings()
+def attempts_retry_after(
+    keys: tuple[tuple[str, str], ...], *, maximum: int, window: int
+) -> int | None:
     now = time.monotonic()
     with _attempts_lock:
-        for key in _attempt_keys(email, ip_address):
-            attempts = _attempts[key]
-            _trim_attempts(attempts, now, settings.login_attempt_window_seconds)
-            if len(attempts) >= settings.login_max_attempts:
-                retry_after = max(
-                    1,
-                    int(
-                        settings.login_attempt_window_seconds
-                        - (now - attempts[0])
-                    )
-                    + 1,
-                )
-                raise LoginRateLimitError(retry_after)
+        for key in keys:
+            attempts = _attempts.get(key)
+            if attempts is None:
+                continue
+            _trim_attempts(attempts, now, window)
+            if len(attempts) >= maximum:
+                return max(1, int(window - (now - attempts[0])) + 1)
+    return None
 
 
-def _record_login_failure(email: str, ip_address: str) -> None:
-    settings = get_settings()
+def record_failed_attempt(keys: tuple[tuple[str, str], ...], *, window: int) -> None:
     now = time.monotonic()
     with _attempts_lock:
-        for key in _attempt_keys(email, ip_address):
+        for key in keys:
             attempts = _attempts[key]
-            _trim_attempts(attempts, now, settings.login_attempt_window_seconds)
+            _trim_attempts(attempts, now, window)
             attempts.append(now)
 
 
-def _clear_login_attempts(email: str, ip_address: str) -> None:
+def clear_attempts(keys: tuple[tuple[str, str], ...]) -> None:
     with _attempts_lock:
-        for key in _attempt_keys(email, ip_address):
+        for key in keys:
             _attempts.pop(key, None)
 
 
@@ -161,46 +158,70 @@ def generate_refresh_token(
     )
 
 
+def _lock_branch(db: Session, branch_id: int | None) -> Branch | None:
+    if branch_id is None:
+        return None
+    return db.get(Branch, branch_id, with_for_update=True, populate_existing=True)
+
+
+def _active_membership(user: User, branch: Branch | None) -> bool:
+    if user.role == UserRole.ADMIN:
+        return user.branch_id is None
+    return branch is not None and branch.id == user.branch_id and branch.status
+
+
 def login(db: Session, payload: LoginRequest, ip_address: str) -> AuthResult:
     settings = get_settings()
     email = str(payload.email).lower()
-    _check_login_limit(email, ip_address)
-
-    user = db.scalar(select(User).where(func.lower(User.email) == email))
-    password = payload.password.get_secret_value()
-    if user is None:
-        verify_dummy_password(password)
-        password_valid = False
-    else:
-        password_valid = verify_password(password, user.password_hash)
-
-    if user is None or not password_valid or not user.status:
-        _record_login_failure(email, ip_address)
-        raise InvalidCredentialsError("Email atau password tidak valid.")
-
-    session_id = uuid4().hex
-    session_expires_at = _utc_now() + timedelta(days=settings.refresh_token_days)
-    refresh_token = generate_refresh_token(
-        user.id,
-        session_id,
-        expires_at=session_expires_at,
+    keys = _attempt_keys(email, ip_address)
+    retry_after = attempts_retry_after(
+        keys, maximum=settings.login_max_attempts, window=settings.login_attempt_window_seconds
     )
-    auth_session = AuthSession(
-        user_id=user.id,
-        session_id=session_id,
-        refresh_token_hash=hash_refresh_token(refresh_token),
-        expires_at=session_expires_at,
-        revoked_at=None,
-    )
+    if retry_after is not None:
+        raise LoginRateLimitError(retry_after)
 
     try:
+        # Resolve the email before locking by primary key to avoid locking unrelated users.
+        email_matches = func.lower(User.email) == email
+        identity = db.execute(select(User.id, User.branch_id).where(email_matches)).one_or_none()
+        user = None
+        branch = None
+        if identity is not None:
+            user_id, branch_id = identity
+            branch = _lock_branch(db, branch_id)
+            user = db.scalar(
+                select(User)
+                .where(User.id == user_id, email_matches)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        password = payload.password.get_secret_value()
+        if user is None:
+            verify_dummy_password(password)
+            password_valid = False
+        else:
+            password_valid = verify_password(password, user.password_hash)
+
+        if user is None or not password_valid or not user.status or not _active_membership(user, branch):
+            record_failed_attempt(keys, window=settings.login_attempt_window_seconds)
+            raise InvalidCredentialsError("Email atau password tidak valid.")
+
+        session_id = uuid4().hex
+        session_expires_at = _utc_now() + timedelta(days=settings.refresh_token_days)
+        refresh_token = generate_refresh_token(user.id, session_id, expires_at=session_expires_at)
+        auth_session = AuthSession(
+            user_id=user.id,
+            session_id=session_id,
+            refresh_token_hash=hash_refresh_token(refresh_token),
+            expires_at=session_expires_at,
+        )
         db.add(auth_session)
         db.commit()
     except Exception:
         db.rollback()
         raise
 
-    _clear_login_attempts(email, ip_address)
+    clear_attempts(keys)
     return AuthResult(
         user=user,
         access_token=generate_access_token(
@@ -221,17 +242,21 @@ def refresh(db: Session, refresh_token: str) -> RefreshResult:
 
     session_id = claims["sid"]
     user_id = int(claims["sub"])
-    now = _utc_now()
-
     try:
+        # Branch, user, then session. Membership changes use the same lock order.
+        branch_id = db.scalar(select(User.branch_id).where(User.id == user_id))
+        branch = _lock_branch(db, branch_id)
+        user = db.get(User, user_id, with_for_update=True, populate_existing=True)
         auth_session = db.scalar(
             select(AuthSession)
             .where(AuthSession.session_id == session_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        if auth_session is None:
+        if auth_session is None or auth_session.user_id != user_id:
             raise InvalidSessionError("Sesi autentikasi tidak valid.")
 
+        now = _utc_now()
         token_matches = hmac.compare_digest(
             auth_session.refresh_token_hash,
             hash_refresh_token(refresh_token),
@@ -243,14 +268,12 @@ def refresh(db: Session, refresh_token: str) -> RefreshResult:
             raise InvalidSessionError("Sesi autentikasi tidak valid.")
 
         if (
-            auth_session.user_id != user_id
-            or auth_session.revoked_at is not None
+            auth_session.revoked_at is not None
             or _as_naive_utc(auth_session.expires_at) <= now
         ):
             raise InvalidSessionError("Sesi autentikasi tidak valid.")
 
-        user = db.get(User, user_id)
-        if user is None or not user.status:
+        if user is None or not user.status or not _active_membership(user, branch):
             auth_session.revoked_at = now
             db.commit()
             raise InvalidSessionError("Sesi autentikasi tidak valid.")
@@ -263,9 +286,6 @@ def refresh(db: Session, refresh_token: str) -> RefreshResult:
         )
         auth_session.refresh_token_hash = hash_refresh_token(new_refresh_token)
         db.commit()
-    except InvalidSessionError:
-        db.rollback()
-        raise
     except Exception:
         db.rollback()
         raise

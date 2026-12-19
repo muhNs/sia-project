@@ -20,6 +20,7 @@ from app.database.models.user import User
 from app.database.session import get_db
 from app.main import app
 from app.middleware.authentication import authenticate
+from tests.branch_fixtures import account_by_code, account_id, create_sqlite_schema
 
 
 PROFIT_LOSS = "/api/v1/reports/profit-loss"
@@ -41,15 +42,7 @@ class ReportsApiTests(TestCase):
             poolclass=StaticPool,
         )
         self.addCleanup(self.engine.dispose)
-        with self.engine.begin() as connection:
-            for model in (User, AuthSession, Account, Journal, JournalDetail):
-                ddl = str(CreateTable(model.__table__).compile(dialect=connection.dialect))
-                ddl = ddl.replace("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP")
-                if model is AuthSession:
-                    ddl = ddl.replace("id BIGINT", "id INTEGER")
-                connection.exec_driver_sql(ddl)
-                for index in model.__table__.indexes:
-                    connection.execute(CreateIndex(index))
+        create_sqlite_schema(self.engine)
 
         def isolated_db():
             with Session(self.engine, autoflush=False, expire_on_commit=False) as db:
@@ -63,29 +56,31 @@ class ReportsApiTests(TestCase):
         with Session(self.engine) as db:
             for role in UserRole:
                 db.add(User(nama=role.value, email=f"{role.lower()}@example.com",
-                            password_hash=self.password_hash, role=role, status=True))
-            for code, name, category, subcategory, normal in (
-                ("0012", "Kas", "ASSET", "Aset Lancar", "DEBIT"),
-                ("1201", "Persediaan", "ASSET", "aset_lancar", "DEBIT"),
-                ("1701", "Peralatan", "ASSET", "Aset Tetap", "DEBIT"),
-                ("1799", "Akumulasi Penyusutan", "ASSET", "Aset Tetap", "CREDIT"),
-                ("2101", "Utang Usaha", "LIABILITY", "Utang Jangka Pendek", "CREDIT"),
-                ("3101", "Modal Pemilik", "EQUITY", "Modal", "CREDIT"),
-                ("3201", "Saldo Laba", "EQUITY", "Laba Ditahan", "CREDIT"),
-                ("3301", "Prive", "EQUITY", "Prive", "DEBIT"),
+                            password_hash=self.password_hash, role=role, status=True,
+                            branch_id=1 if role == UserRole.ACCOUNTANT else None))
+            for code, name, category, group, normal in (
+                ("0012", "Kas", "ASSET", "ASET_LANCAR", "DEBIT"),
+                ("1201", "Persediaan", "ASSET", "ASET_LANCAR", "DEBIT"),
+                ("1701", "Peralatan", "ASSET", "ASET_TIDAK_LANCAR", "DEBIT"),
+                ("1799", "Akumulasi Penyusutan", "ASSET", "ASET_TIDAK_LANCAR", "CREDIT"),
+                ("2101", "Utang Usaha", "LIABILITY", "LIABILITAS_JANGKA_PENDEK", "CREDIT"),
+                ("3101", "Modal Pemilik", "EQUITY", "MODAL", "CREDIT"),
+                ("3201", "Saldo Laba", "EQUITY", "SALDO_LABA", "CREDIT"),
+                ("3301", "Prive", "EQUITY", "EKUITAS_LAIN", "DEBIT"),
                 ("4101", "Penjualan", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
-                ("4102", "Retur Penjualan", "REVENUE", "Retur Penjualan", "DEBIT"),
-                ("4201", "Pendapatan Operasional", "REVENUE", "Pendapatan Operasional Lain", "CREDIT"),
-                ("4301", "Pendapatan Lain", "REVENUE", "Penghasilan Lain", "CREDIT"),
-                ("5101", "HPP", "EXPENSE", "Harga Pokok Penjualan", "DEBIT"),
-                ("6101", "Beban Gaji", "EXPENSE", "Beban Operasional", "DEBIT"),
-                ("7101", "Bunga", "EXPENSE", "Beban Keuangan", "DEBIT"),
-                ("8101", "Pajak", "EXPENSE", "Beban Pajak Penghasilan", "DEBIT"),
+                ("4102", "Retur Penjualan", "REVENUE", "PENJUALAN_BERSIH", "DEBIT"),
+                ("4201", "Pendapatan Operasional", "REVENUE", "PENGHASILAN_OPERASIONAL_LAIN", "CREDIT"),
+                ("4301", "Pendapatan Lain", "REVENUE", "PENGHASILAN_LAIN", "CREDIT"),
+                ("5101", "HPP", "EXPENSE", "HPP", "DEBIT"),
+                ("6101", "Beban Gaji", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
+                ("7101", "Bunga", "EXPENSE", "BEBAN_KEUANGAN", "DEBIT"),
+                ("7102", "Beban Lain Terpetakan", "EXPENSE", "BEBAN_LAIN", "DEBIT"),
+                ("8101", "Pajak", "EXPENSE", "BEBAN_PAJAK_PENGHASILAN", "DEBIT"),
                 ("9101", "Beban Lain", "EXPENSE", None, "DEBIT"),
-                ("9102", "Beban Koreksi", "EXPENSE", "Subkategori bebas", "DEBIT"),
+                ("9102", "Beban Koreksi", "EXPENSE", None, "DEBIT"),
             ):
-                db.add(Account(kode_akun=code, nama_akun=name, kategori_akun=category,
-                               subkategori_akun=subcategory, saldo_normal=normal, status=AccountStatus.ACTIVE))
+                db.add(Account(branch_id=1, kode_akun=code, nama_akun=name, kategori_akun=category,
+                               report_group=group, saldo_normal=normal, status=AccountStatus.ACTIVE))
             db.commit()
 
     def login(self, role=UserRole.ACCOUNTANT):
@@ -100,11 +95,12 @@ class ReportsApiTests(TestCase):
         self.journal_sequence += 1
         with Session(self.engine) as db:
             journal = Journal(
+                branch_id=1,
                 nomor_jurnal=f"REPORT-{self.journal_sequence}", tanggal=date.fromisoformat(day),
                 deskripsi="Fixture laporan", jenis_jurnal=kind, status=status,
                 sumber=JournalSource.MANUAL, created_by=2,
                 details=[
-                    JournalDetail(line_no=index, kode_akun=code, debit=Decimal(debit), kredit=Decimal(credit))
+                    JournalDetail(line_no=index, account_id=account_id(db, code), branch_id=1, debit=Decimal(debit), kredit=Decimal(credit))
                     for index, (code, debit, credit) in enumerate(lines, 1)
                 ],
             )
@@ -123,7 +119,7 @@ class ReportsApiTests(TestCase):
         )
 
     def report(self, endpoint, params):
-        response = self.client.get(endpoint, params=params)
+        response = self.client.get(endpoint, params={"branchId": "1", **params})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
@@ -134,7 +130,7 @@ class ReportsApiTests(TestCase):
         self.login()
         self.base_journals()
         with Session(self.engine) as db:
-            account = db.get(Account, "5101")
+            account = account_by_code(db, "5101")
             account.status = AccountStatus.INACTIVE
             account.nama_akun = "Biaya Produk Terjual"
             db.commit()
@@ -146,7 +142,7 @@ class ReportsApiTests(TestCase):
         self.assertEqual(profit_loss["expenses"], [
             {"accountCode": "5101", "accountName": "Biaya Produk Terjual", "reportGroup": "HPP", "amount": "60000.00"}
         ])
-        self.assertEqual(profit_loss["subtotals"], [
+        self.assertEqual([row for row in profit_loss["subtotals"] if Decimal(row["amount"])], [
             {"category": "REVENUE", "reportGroup": "PENJUALAN_BERSIH", "amount": "100000.00"},
             {"category": "EXPENSE", "reportGroup": "HPP", "amount": "60000.00"},
         ])
@@ -168,7 +164,7 @@ class ReportsApiTests(TestCase):
         sale_id = self.base_journals(sale_status=JournalStatus.DRAFT)
         report = self.report(PROFIT_LOSS, NOVEMBER)
         self.assert_totals(report, journalCount=0, revenue=[], expenses=[], subtotals=[], totalRevenue="0.00",
-                           totalExpenses="0.00", grossProfit=None, operatingProfit=None, profit="0.00")
+                           totalExpenses="0.00", grossProfit=None, operatingProfit=None, profitBeforeTax=None, profit="0.00")
         empty = self.report(BALANCE_SHEET, {"asOf": "2026-10-30"})
         self.assert_totals(empty, journalCount=0, assets=[], liabilities=[], equity=[], subtotals=[],
                            totalAssets="0.00", totalLiabilities="0.00", recordedEquity="0.00", totalEquity="0.00",
@@ -205,7 +201,7 @@ class ReportsApiTests(TestCase):
 
         report = self.report(PROFIT_LOSS, NOVEMBER)
         self.assert_totals(report, journalCount=5, totalRevenue="97000.00", totalExpenses="63500.00",
-                           grossProfit="30000.00", operatingProfit="31000.00", profit="33500.00")
+                           grossProfit="30000.00", operatingProfit="31000.00", profitBeforeTax="34000.00", profit="33500.00")
         self.assertEqual([(row["accountCode"], row["amount"]) for row in report["revenue"]],
                          [("4101", "100000.00"), ("4102", "-10000.00"), ("4201", "3000.00"), ("4301", "4000.00")])
         balance = self.report(BALANCE_SHEET, AS_OF)
@@ -219,17 +215,55 @@ class ReportsApiTests(TestCase):
         self.base_journals()
         self.journal("2026-11-20", [("9101", "1000", "0"), ("0012", "0", "1000")])
         report = self.report(PROFIT_LOSS, NOVEMBER)
-        self.assert_totals(report, totalExpenses="61000.00", profit="39000.00", grossProfit=None, operatingProfit=None)
+        self.assert_totals(report, totalExpenses="61000.00", profit="39000.00", grossProfit=None, operatingProfit=None, profitBeforeTax=None,
+                           mappingIncomplete=True, unmappedAccountCount=1)
         self.journal("2026-11-21", [("0012", "1000", "0"), ("9102", "0", "1000")])
         report = self.report(PROFIT_LOSS, NOVEMBER)
         self.assertEqual(report["subtotals"][-1],
                          {"category": "EXPENSE", "reportGroup": "BELUM_DIPETAKAN", "amount": "0.00"})
-        self.assert_totals(report, profit="40000.00", grossProfit=None, operatingProfit=None)
+        self.assert_totals(report, profit="40000.00", grossProfit=None, operatingProfit=None, profitBeforeTax=None,
+                           mappingIncomplete=True, unmappedAccountCount=2)
+
+    def test_prd_multistep_profit_loss_and_zero_mapping(self):
+        self.login()
+        self.journal("2026-11-10", [
+            ("0012", "282000000", "0"), ("4101", "0", "280000000"), ("4301", "0", "2000000"),
+            ("5101", "128550000", "0"), ("6101", "100000000", "0"), ("7101", "1000000", "0"),
+            ("7102", "500000", "0"), ("8101", "2000000", "0"), ("0012", "0", "232050000"),
+            ("9101", "1", "0"), ("9101", "0", "1"),
+        ])
+        report = self.report(PROFIT_LOSS, NOVEMBER)
+        self.assert_totals(report, grossProfit="151450000.00", operatingProfit="51450000.00",
+                           profitBeforeTax="51950000.00", profit="49950000.00", mappingIncomplete=False)
+        self.assertEqual([row["reportGroup"] for row in report["subtotals"]], [
+            "PENJUALAN_BERSIH", "HPP", "PENGHASILAN_OPERASIONAL_LAIN", "BEBAN_OPERASIONAL",
+            "PENGHASILAN_LAIN", "BEBAN_KEUANGAN", "BEBAN_LAIN", "BEBAN_PAJAK_PENGHASILAN", "BELUM_DIPETAKAN",
+        ])
+        self.assertEqual(report["subtotals"][2]["amount"], "0.00")
+
+    def test_balance_sheet_warns_and_invalid_persisted_group_fails_safely(self):
+        self.login()
+        self.base_journals()
+        with Session(self.engine) as db:
+            account = account_by_code(db, "0012")
+            account.report_group = None
+            account.subkategori_akun = "Aset Lancar"
+            db.commit()
+        report = self.report(BALANCE_SHEET, AS_OF)
+        self.assert_totals(report, mappingIncomplete=True, unmappedAccountCount=1, difference="0.00")
+        self.assertEqual(report["assets"][-1]["reportGroup"], "BELUM_DIPETAKAN")
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+            connection.exec_driver_sql("UPDATE accounts SET report_group = 'HPP' WHERE kode_akun = '0012'")
+        response = self.client.get(BALANCE_SHEET, params=AS_OF)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Report Group akun 0012", response.json()["detail"])
 
     def test_subtotals_need_sales_or_hpp_activity(self):
         self.login()
         self.journal("2026-11-20", [("0012", "500", "0"), ("4301", "0", "500")])
-        self.assert_totals(self.report(PROFIT_LOSS, NOVEMBER), profit="500.00", grossProfit=None, operatingProfit=None)
+        self.assert_totals(self.report(PROFIT_LOSS, NOVEMBER), profit="500.00", grossProfit=None, operatingProfit="0.00",
+                           profitBeforeTax="500.00", mappingIncomplete=False, unmappedAccountCount=0)
         self.journal("2026-11-21", [("0012", "100", "0"), ("4101", "0", "100")])
         self.journal("2026-11-22", [("4101", "100", "0"), ("0012", "0", "100")])
         self.assert_totals(self.report(PROFIT_LOSS, NOVEMBER), profit="500.00", grossProfit="0.00", operatingProfit="0.00")
@@ -248,6 +282,7 @@ class ReportsApiTests(TestCase):
         self.login()
         self.base_journals()
         with self.engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
             connection.exec_driver_sql("UPDATE accounts SET kategori_akun = 'UNKNOWN' WHERE kode_akun = '4101'")
         for path, params in ((PROFIT_LOSS, NOVEMBER), (BALANCE_SHEET, AS_OF)):
             response = self.client.get(path, params=params)
@@ -259,7 +294,7 @@ class ReportsApiTests(TestCase):
         for path, params in ((PROFIT_LOSS, NOVEMBER), (BALANCE_SHEET, AS_OF)):
             response = self.client.get(path, params=params)
             self.assertEqual(response.status_code, 409, response.text)
-            self.assertIn("Akun 4101", response.json()["detail"])
+            self.assertIn("pada detail jurnal terposting tidak ditemukan", response.json()["detail"])
 
     def test_balance_sheet_returns_difference_for_unbalanced_legacy_data(self):
         self.login()
@@ -297,8 +332,8 @@ class ReportsApiTests(TestCase):
             (BALANCE_SHEET, list(AS_OF), "BalanceSheetResponse"),
         ):
             route = spec["paths"][path]["get"]
-            self.assertEqual([item["name"] for item in route["parameters"]], params)
-            self.assertTrue(all(item["required"] for item in route["parameters"]))
+            self.assertEqual([item["name"] for item in route["parameters"]], ["branchId", *params])
+            self.assertEqual([item["name"] for item in route["parameters"] if item["required"]], params)
             self.assertEqual(route["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
                              f"#/components/schemas/{schema}")
         self.assertEqual(spec["components"]["schemas"]["ReportAccount"]["properties"]["amount"]["type"], "string")

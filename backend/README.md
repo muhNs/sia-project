@@ -131,8 +131,11 @@ Setelah migrasi selesai, pastikan nilai berikut sudah diatur di `.env`:
 ```env
 SEED_ADMIN_NAME=Administrator
 SEED_ADMIN_EMAIL=admin@gmail.com
-SEED_ADMIN_PASSWORD=Admin123
+SEED_ADMIN_PASSWORD=
 ```
+
+Untuk bootstrap pertama, isi `SEED_ADMIN_PASSWORD` dengan password kuat sepanjang
+15–128 karakter.
 
 Jalankan seed admin dari folder `backend` dengan virtual environment aktif:
 
@@ -140,9 +143,9 @@ Jalankan seed admin dari folder `backend` dengan virtual environment aktif:
 python -m app.database.seed_admin
 ```
 
-Jika berhasil, akun administrator dibuat dan dapat digunakan untuk login.
-Perintah ini aman dijalankan kembali; jika akun admin sudah tersedia, data tidak
-akan dibuat ulang.
+Seed membuat satu administrator aktif. Pengulangan dengan email yang sama
+mempertahankan akun dan password yang ada. Jika akun admin yang ada memiliki
+email berbeda atau nonaktif, seed berhenti dan melaporkan konflik.
 
 ## Memperbarui struktur database
 

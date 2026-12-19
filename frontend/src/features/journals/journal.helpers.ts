@@ -1,6 +1,9 @@
+import { decimalToMinor, minorToDecimal } from '@/shared/money';
+import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
 import type { DraftJournalInput, Journal, JournalListQuery } from './types/journal.types';
 
-export const journalNumber = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+export const journalNumber = { format: (value: string | number | bigint) =>
+  formatLedgerCurrency(typeof value === 'bigint' ? minorToDecimal(value) : String(value)).replace(/^Rp /, '') };
 const journalDate = new Intl.DateTimeFormat('id-ID', {
   day: '2-digit', month: 'short', year: 'numeric',
 });
@@ -11,8 +14,8 @@ export function formatJournalDate(value: string) {
 
 export function getJournalTotals(journal: Journal) {
   return {
-    debit: journal.lines.reduce((sum, line) => sum + line.debit, 0),
-    credit: journal.lines.reduce((sum, line) => sum + line.credit, 0),
+    debit: journal.lines.reduce((sum, line) => sum + decimalToMinor(line.debit), 0n),
+    credit: journal.lines.reduce((sum, line) => sum + decimalToMinor(line.credit), 0n),
   };
 }
 
@@ -40,8 +43,8 @@ export function draftFromJournal(journal: Journal): DraftJournalInput {
     lines: journal.lines.map(line => ({
       clientId: String(line.id),
       accountCode: line.accountCode,
-      debit: line.debit || '',
-      credit: line.credit || '',
+      debit: decimalToMinor(line.debit) ? line.debit : '',
+      credit: decimalToMinor(line.credit) ? line.credit : '',
     })),
   };
 }

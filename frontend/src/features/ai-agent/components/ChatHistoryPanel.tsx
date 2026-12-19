@@ -16,6 +16,12 @@ interface ChatHistoryPanelProps {
 }
 
 const BUSINESS_TIME_ZONE = 'Asia/Jakarta';
+const historyTimestamp = new Intl.DateTimeFormat('id-ID', { timeZone: BUSINESS_TIME_ZONE, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const statusLabels: Record<AgentThreadSummary['status'], string> = {
+  EMPTY: 'Baru', PROCESSING: 'Diproses', NEEDS_CLARIFICATION: 'Perlu klarifikasi',
+  READY_FOR_REVIEW: 'Siap ditinjau', EDITING: 'Diedit', NEEDS_CORRECTION: 'Perlu koreksi',
+  SAVING: 'Menyimpan', DRAFT_SAVED: 'Draft tersimpan', CANCELLED: 'Dibatalkan', FAILED: 'Gagal',
+};
 const dayFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: BUSINESS_TIME_ZONE,
   year: 'numeric',
@@ -76,12 +82,12 @@ function HistoryContent({
         </h2>
         <span className="text-xs text-[#52617A]">{total} sesi</span>
       </div>
-      <div className="p-3">
+      {idPrefix === 'dialog' && <div className="p-3">
         <button type="button" disabled={busy} onClick={onNewThread} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-[#141A35] shadow-sm hover:bg-slate-50 disabled:opacity-60">
           <Plus size={18} aria-hidden="true" /> Chat Baru
         </button>
-      </div>
-      <div className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+      </div>}
+      <div className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
         {groups.length ? groups.map((group) => (
           <section key={group.label} aria-labelledby={`${idPrefix}-history-${group.label.replace(/\s/g, '-').toLowerCase()}`}>
             <h3 id={`${idPrefix}-history-${group.label.replace(/\s/g, '-').toLowerCase()}`} className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#52617A]">{group.label}</h3>
@@ -92,14 +98,14 @@ function HistoryContent({
                   <li key={item.threadId} className="min-w-0">
                     <button
                       type="button"
-                      disabled={busy}
                       aria-current={active ? 'page' : undefined}
-                      title={`${item.title}\n${item.preview}`}
+                      title={item.title}
                       onClick={() => onSelectThread(item.threadId)}
                       className={`min-h-14 w-full min-w-0 rounded-xl border px-2.5 py-2 text-left transition ${active ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200'}`}
                     >
                       <span className="block truncate text-xs font-bold">{item.title}</span>
-                      <span className="mt-1 block truncate text-[11px] text-slate-500">{item.preview || 'Belum ada cuplikan'}</span>
+                      <span className="mt-1 block text-[11px] text-slate-600">{statusLabels[item.status]}</span>
+                      <time dateTime={item.updatedAt} className="block text-[11px] text-slate-500">{historyTimestamp.format(new Date(item.updatedAt))}</time>
                     </button>
                   </li>
                 );
@@ -111,7 +117,6 @@ function HistoryContent({
         )}
       </div>
       {items.length < total && <button type="button" disabled={busy || loadingMore} onClick={onLoadMore} className="mx-3 mb-3 min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 disabled:opacity-60">{loadingMore ? 'Memuat…' : 'Muat sesi lainnya'}</button>}
-      <p className="border-t border-slate-200 px-3 py-3 text-xs text-slate-500"><span className="mr-2 inline-block size-2 rounded-full bg-emerald-600" aria-hidden="true" />Asisten AI siap</p>
     </>
   );
 }

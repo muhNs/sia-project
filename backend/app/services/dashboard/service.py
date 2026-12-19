@@ -10,27 +10,30 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.config import Settings, get_settings
+from app.core.config import get_settings
+from app.core.report_groups import REPORT_GROUPS, REPORT_GROUP_ORDER, UNMAPPED, ReportGroupValue
 from app.database.models.account import Account
 from app.database.models.ai_agent_thread import AIAgentThread
-from app.database.models.enums import AccountCategory, JournalType
+from app.database.models.branch import Branch
+from app.database.models.enums import AccountCategory, JournalType, UserRole
 from app.database.models.journal import POSTED_JOURNAL_FILTER, Journal, JournalDetail
+from app.database.models.user import User
 from app.services.ai_agent.service import owned_threads
+from app.services.branches.schemas import AccountingConfig, BranchSummary
+from app.services.branches.service import accounting_config
 from app.services.dashboard.cash import ZERO, get_cash_flow
 from app.services.dashboard.schemas import (
-    AiActivity, Breakdown, CategoryOption, DashboardFiltersResponse, DashboardMetadata,
+    AiActivity, BranchDashboardSummary, BranchesDashboardResponse, Breakdown, CategoryOption, DashboardFiltersResponse, DashboardMetadata,
     DashboardQuery, DashboardResponse, EffectiveDates, EffectiveFilters, FilterOption, GroupAmount,
     Kpi, KpiComparison, Kpis, Period, ReasonCode, RecentAiActivity, RecentTransaction,
     RecentTransactions, SparklinePoint, TopAccount, TopAccounts, UnmappedAccountCounts,
     Widget, WidgetStatus,
 )
 from app.services.reports import service as reports
-from app.services.reports.schemas import BalanceSheetQuery, ProfitLossQuery, ReportAccount, ReportGroup
+from app.services.reports.schemas import BalanceSheetQuery, ProfitLossQuery, ReportAccount
 
 
 PROFIT_LOSS_CATEGORIES = {AccountCategory.REVENUE, AccountCategory.EXPENSE}
-UNMAPPED = ReportGroup.BELUM_DIPETAKAN.value
-REPORT_GROUP_CODES = {group.value for group in ReportGroup}
 
 
 class DashboardFilterError(ValueError):
@@ -101,8 +104,9 @@ class Coverage:
 
 @dataclass(frozen=True)
 class Group:
+    account_id: int
     category: AccountCategory
-    code: str
+    code: ReportGroupValue
     label: str
 
     @property
@@ -110,34 +114,24 @@ class Group:
         return f"{self.category.value}.{self.code}"
 
 
-def _present_label(code: str) -> str:
-    return "HPP" if code == "HPP" else code.replace("_", " ").title()
-
-
 def _classification(
-    db: Session, settings: Settings,
+    db: Session, branch_id: int, config: AccountingConfig,
 ) -> tuple[dict[str, Group], frozenset[str] | None, dict[str, CategoryOption]]:
     groups: dict[str, Group] = {}
-    explicit_labels: dict[str, str] = {}
-    for code, raw_category, subcategory in db.execute(
-        select(Account.kode_akun, cast(Account.kategori_akun, String), Account.subkategori_akun)
+    for account_id, code, raw_category, value in db.execute(
+        select(Account.id, Account.kode_akun, cast(Account.kategori_akun, String), Account.report_group)
+        .where(Account.branch_id == branch_id)
         .order_by(Account.kode_akun)
     ):
         try:
             category = AccountCategory(raw_category)
         except ValueError:
             continue  # Reports detects invalid categories on posted detail.
-        override = settings.dashboard_account_groups.get(code)
-        if (override and override.category == category and override.code != UNMAPPED
-                and (override.code not in REPORT_GROUP_CODES
-                     or reports.resolve_report_group(category, override.code) != ReportGroup.BELUM_DIPETAKAN)):
-            groups[code] = Group(category, override.code, override.label)
-            explicit_labels[groups[code].id] = override.label
-        else:
-            canonical = reports.resolve_report_group(category, subcategory).value
-            groups[code] = Group(category, canonical, _present_label(canonical))
+        group = reports.report_group_for_account(code, category, value)
+        label = "Belum Dipetakan" if group == UNMAPPED else REPORT_GROUPS[category][group]
+        groups[code] = Group(account_id, category, group, label)
 
-    configured_cash = settings.dashboard_cash_account_codes
+    configured_cash = config.dashboard_cash_account_codes
     cash_codes: frozenset[str] | None = frozenset(configured_cash)
     if (not cash_codes or len(cash_codes) != len(configured_cash)
             or any(code not in groups or groups[code].category != AccountCategory.ASSET for code in cash_codes)):
@@ -146,7 +140,7 @@ def _classification(
     options = {"all": CategoryOption(
         id="all", label="Semua Kategori", applies_to=["expenseComposition", "revenueBreakdown", "recentTransactions"]
     )}
-    for code, group in sorted(groups.items(), key=lambda item: (item[1].id, item[0])):
+    for code, group in sorted(groups.items(), key=lambda item: REPORT_GROUP_ORDER[item[1].code]):
         if group.category == AccountCategory.EXPENSE:
             scopes = ["expenseComposition", "recentTransactions"]
         elif group.category == AccountCategory.REVENUE:
@@ -156,24 +150,25 @@ def _classification(
         else:
             continue
         options.setdefault(group.id, CategoryOption(
-            id=group.id, label=explicit_labels.get(group.id, group.label), applies_to=scopes,
+            id=group.id, label=group.label, applies_to=scopes,
         ))
     return groups, cash_codes, options
 
 
 def _noncash_group(group: Group, code: str, cash_codes: frozenset[str] | None) -> bool:
-    return group.code != UNMAPPED and (
-        group.category != AccountCategory.ASSET or cash_codes is not None and code not in cash_codes
-    )
+    return group.category != AccountCategory.ASSET or cash_codes is not None and code not in cash_codes
 
 
-def get_filters(db: Session) -> DashboardFiltersResponse:
+def get_filters(db: Session, branch: Branch, actor: User) -> DashboardFiltersResponse:
     settings = get_settings()
-    _, _, options = _classification(db, settings)
+    _, _, options = _classification(db, branch.id, accounting_config(branch))
+    branches = db.scalars(select(Branch).order_by(Branch.id)).all() if actor.role == UserRole.ADMIN else [branch]
     return DashboardFiltersResponse(
         default_period=business_date(settings.business_timezone).isoformat()[:7],
         timezone=settings.business_timezone,
-        branches=[FilterOption(id="all", label="Semua Cabang")],
+        branch_id=str(branch.id),
+        branch_filter_enabled=actor.role == UserRole.ADMIN,
+        branches=[FilterOption(id=str(item.id), label=item.name) for item in branches],
         categories=list(options.values()),
     )
 
@@ -218,13 +213,13 @@ def _breakdown(
     for row in rows:
         group = groups[row.account_code]
         amounts[group.id] = amounts.get(group.id, ZERO) + row.amount
-        unmapped += int(group.code == UNMAPPED)
+        unmapped += int(row.report_group == UNMAPPED and row.amount != ZERO)
     has_negative = any(amount < ZERO for amount in amounts.values())
     render_mode = "SIGNED_BAR" if has_negative else chart if total > ZERO else "LIST"
     items = [
-        GroupAmount(id=key, label=options[key].label, amount=amount,
-                    share_pct=_percent(amount, total) if render_mode == chart else None)
-        for key, amount in sorted(amounts.items(), key=lambda item: (-item[1], item[0]))
+        GroupAmount(id=key, label=options[key].label, amount=amounts[key],
+                    share_pct=_percent(amounts[key], total) if render_mode == chart else None)
+        for key in options if key in amounts
     ]
     return Breakdown(**state.model_dump(), total_amount=total, render_mode=render_mode,
                      selected_group_id=selected_group_id, items=items), unmapped
@@ -248,24 +243,25 @@ def _top_accounts(assets: list[ReportAccount], as_of: date, state: Widget) -> To
 
 def _recent_transactions(
     db: Session, query: DashboardQuery, period: Period, groups: dict[str, Group],
-    cash_codes: frozenset[str] | None, state: Widget,
+    cash_codes: frozenset[str] | None, state: Widget, branch_id: int,
 ) -> tuple[RecentTransactions, int]:
     if state.status == WidgetStatus.NO_DATA:
         return RecentTransactions(**state.model_dump(), items=[]), 0
     conditions = [
+        Journal.branch_id == branch_id,
         POSTED_JOURNAL_FILTER, Journal.jenis_jurnal == JournalType.GENERAL,
         Journal.tanggal.between(period.date_from, period.date_to),
     ]
     if query.category_id != "all":
         profit_loss_filter = query.category_id.split(".", 1)[0] in PROFIT_LOSS_CATEGORIES
         matches = [
-            code for code, group in groups.items() if group.id == query.category_id
+            group.account_id for code, group in groups.items() if group.id == query.category_id
             and (profit_loss_filter or _noncash_group(group, code, cash_codes))
         ]
-        conditions.append(Journal.details.any(JournalDetail.kode_akun.in_(matches)))
+        conditions.append(Journal.details.any(JournalDetail.account_id.in_(matches)))
         if not profit_loss_filter:
-            nominal_codes = [code for code, group in groups.items() if group.category in PROFIT_LOSS_CATEGORIES]
-            conditions.append(~Journal.details.any(JournalDetail.kode_akun.in_(nominal_codes)))
+            nominal_ids = [group.account_id for group in groups.values() if group.category in PROFIT_LOSS_CATEGORIES]
+            conditions.append(~Journal.details.any(JournalDetail.account_id.in_(nominal_ids)))
     total = db.scalar(select(func.count(Journal.id)).where(*conditions)) or 0
     if not total:
         return RecentTransactions(status=WidgetStatus.NO_DATA,
@@ -294,15 +290,18 @@ def _recent_transactions(
                 direction = "IN" if net > ZERO else "OUT"
         items.append(RecentTransaction(
             journal_id=journal.id, reference=journal.nomor_jurnal, transaction_date=journal.tanggal,
-            description=journal.deskripsi, categories=sorted({group.id for group in labels if group.code != UNMAPPED}),
+            description=journal.deskripsi, categories=sorted({group.id for group in labels}),
             amount=abs(net) if net else total_debit, amount_basis="NET_CASH_MOVEMENT" if net else "JOURNAL_DEBIT_TOTAL",
             journal_total_debit=total_debit, net_cash_movement=net, cash_direction=direction,
         ))
     return RecentTransactions(**state.model_dump(), items=items), total
 
 
-def _recent_ai_activity(db: Session, user_id: int) -> RecentAiActivity:
-    threads = db.scalars(owned_threads(user_id).order_by(
+def _recent_ai_activity(db: Session, actor: User, branch_id: int) -> RecentAiActivity:
+    if actor.role == UserRole.ADMIN:
+        return RecentAiActivity(status=WidgetStatus.NOT_SUPPORTED,
+                                reason_code=ReasonCode.AI_ACTIVITY_FEED_UNAVAILABLE, items=[])
+    threads = db.scalars(owned_threads(actor.id, branch_id).order_by(
         AIAgentThread.updated_at.desc(), AIAgentThread.id.desc()
     ).limit(5)).all()
     if not threads:
@@ -330,26 +329,32 @@ def _recent_ai_activity(db: Session, user_id: int) -> RecentAiActivity:
     return RecentAiActivity(items=items)
 
 
-def get_dashboard(db: Session, query: DashboardQuery, user_id: int) -> DashboardResponse:
+def _coverage(db: Session, branch: Branch, config: AccountingConfig) -> Coverage:
+    configured = config.dashboard_coverage_start
+    observed = None if configured else db.scalar(
+        select(func.min(Journal.tanggal)).where(
+            Journal.branch_id == branch.id, POSTED_JOURNAL_FILTER, Journal.details.any(),
+        )
+    )
+    return Coverage(configured, observed)
+
+
+def get_dashboard(db: Session, query: DashboardQuery, branch: Branch, actor: User) -> DashboardResponse:
     settings = get_settings()
     period, months, same_length = _calendar(query.period, business_date(settings.business_timezone))
-    if query.branch_id != "all":
-        raise DashboardFilterError("Filter cabang belum tersedia. Gunakan branchId=all.")
-    groups, cash_codes, options = _classification(db, settings)
+    config = accounting_config(branch)
+    groups, cash_codes, options = _classification(db, branch.id, config)
     if query.category_id not in options:
         raise DashboardFilterError("categoryId tidak tersedia. Gunakan pilihan dari /dashboard/filters.")
 
-    configured = settings.dashboard_coverage_start
-    observed = None if configured else db.scalar(
-        select(func.min(Journal.tanggal)).where(POSTED_JOURNAL_FILTER, Journal.details.any())
-    )
-    coverage = Coverage(configured, observed)
+    coverage = _coverage(db, branch, config)
+    configured, observed = coverage.confirmed_start, coverage.first_posted
     month_states = [coverage.state(month) for month in months]
     current_state = month_states[-1]
     previous_state = coverage.state(period.comparison)
-    profit_loss = reports.get_profit_loss(db, ProfitLossQuery(date_from=period.date_from, date_to=period.date_to))
-    balance_sheet = reports.get_balance_sheet(db, BalanceSheetQuery(as_of=period.as_of))
-    cash_flow, previous_cash = get_cash_flow(db, cash_codes, months, month_states, period.comparison)
+    profit_loss = reports.get_profit_loss(db, ProfitLossQuery(date_from=period.date_from, date_to=period.date_to), branch)
+    balance_sheet = reports.get_balance_sheet(db, BalanceSheetQuery(as_of=period.as_of), branch)
+    cash_flow, previous_cash = get_cash_flow(db, branch.id, cash_codes, months, month_states, period.comparison)
     cash_now = cash_flow.points[-1].closing_balance
     if cash_now is not None and cash_codes is not None:
         balance_total = sum((row.amount for row in balance_sheet.assets if row.account_code in cash_codes), ZERO)
@@ -365,7 +370,7 @@ def get_dashboard(db: Session, query: DashboardQuery, user_id: int) -> Dashboard
     previous_dates = (period.comparison.date_from, period.comparison.date_to)
     if previous_state.status != WidgetStatus.NO_DATA:
         history.append(previous_dates)
-    totals = reports.get_profit_loss_totals_by_period(db, history)
+    totals = reports.get_profit_loss_totals_by_period(db, history, branch.id)
     current_amounts = {"revenue": profit_loss.total_revenue, "expenses": profit_loss.total_expenses,
                        "profit": profit_loss.profit}
 
@@ -402,20 +407,45 @@ def get_dashboard(db: Session, query: DashboardQuery, user_id: int) -> Dashboard
     revenue, unmapped_revenue = _breakdown(
         profit_loss.revenue, profit_loss.total_revenue, groups, options, query.category_id, "BAR", current_state
     )
-    transactions, transaction_count = _recent_transactions(db, query, period, groups, cash_codes, current_state)
+    transactions, transaction_count = _recent_transactions(db, query, period, groups, cash_codes, current_state, branch.id)
 
     return DashboardResponse(
         entity=profit_loss.entity, timezone=settings.business_timezone, period=period,
-        filters=EffectiveFilters(category_id=query.category_id, transaction_limit=query.transaction_limit),
+        branch=BranchSummary.model_validate(branch),
+        filters=EffectiveFilters(branch_id=str(branch.id), category_id=query.category_id, transaction_limit=query.transaction_limit),
         kpis=Kpis(total_revenue=income_cards["revenue"], total_expenses=income_cards["expenses"],
                   net_profit=income_cards["profit"], cash_balance=cash_card),
         cash_flow=cash_flow, expense_composition=expense, revenue_breakdown=revenue,
         top_accounts=_top_accounts(balance_sheet.assets, period.as_of, current_state),
-        recent_transactions=transactions, recent_ai_activity=_recent_ai_activity(db, user_id),
+        recent_transactions=transactions, recent_ai_activity=_recent_ai_activity(db, actor, branch.id),
         metadata=DashboardMetadata(
             coverage_start=configured, coverage_source=coverage.source, first_posted_date=observed,
             profit_loss_journal_count=profit_loss.journal_count, balance_sheet_journal_count=balance_sheet.journal_count,
             transaction_match_count=transaction_count,
+            mapping_incomplete=profit_loss.mapping_incomplete or balance_sheet.mapping_incomplete,
             unmapped_account_counts=UnmappedAccountCounts(revenue=unmapped_revenue, expenses=unmapped_expense),
         ),
     )
+
+
+def get_branches_summary(db: Session, requested_period: str | None) -> BranchesDashboardResponse:
+    settings = get_settings()
+    period, _, _ = _calendar(requested_period, business_date(settings.business_timezone))
+    query = ProfitLossQuery(date_from=period.date_from, date_to=period.date_to)
+    items = []
+    for branch in db.scalars(select(Branch).order_by(Branch.id)).all():
+        coverage = _coverage(db, branch, accounting_config(branch))
+        state = coverage.state(period)
+        report = reports.get_profit_loss(db, query, branch)
+        journals = db.scalar(select(func.count(Journal.id)).where(
+            Journal.branch_id == branch.id, POSTED_JOURNAL_FILTER,
+            Journal.tanggal.between(period.date_from, period.date_to),
+        )) or 0
+        show_values = bool(report.journal_count) or (bool(journals) and state.status == WidgetStatus.AVAILABLE)
+        items.append(BranchDashboardSummary(
+            branch=BranchSummary.model_validate(branch), active=branch.status, coverage=state,
+            journal_count=journals, revenue=report.total_revenue if show_values else None,
+            expenses=report.total_expenses if show_values else None,
+            net_profit=report.profit if show_values else None,
+        ))
+    return BranchesDashboardResponse(period=period, items=items)

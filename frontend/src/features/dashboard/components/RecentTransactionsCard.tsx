@@ -1,3 +1,4 @@
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope'
 import { useEffect, useId, useState } from 'react'
 import { ArrowRight, CheckCircle2, Eye, Tag } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -16,18 +17,19 @@ const cashLabels = { IN: 'Kas masuk', OUT: 'Kas keluar', NONE: 'Mutasi kas', UNK
 const detailAction = 'rounded-md text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600'
 
 function JournalDetails({ item, onClose }: { item: RecentTransaction; onClose: () => void }) {
+  const { branchId } = useBranchScope()
   const [journal, setJournal] = useState<Journal | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
-    void getJournal(item.journalId, controller.signal)
+    void getJournal(item.journalId, controller.signal, branchId)
       .then(data => { if (!controller.signal.aborted) setJournal(data) })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) setError(getApiErrorMessage(reason, 'Gagal memuat detail jurnal.'))
       })
     return () => controller.abort()
-  }, [item.journalId])
+  }, [item.journalId, branchId])
 
   if (journal) {
     return <JournalDetailDialog journal={journal} onClose={onClose} canManage={false} onEdit={() => {}} onPost={() => {}} />

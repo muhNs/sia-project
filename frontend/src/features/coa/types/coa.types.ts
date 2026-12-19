@@ -1,7 +1,12 @@
+import type { BranchSummary } from '@/features/branches/types/branch.types';
 import type { AccountGroup, AccountStatus, NormalBalance } from '../../../shared/types/account';
 export type { AccountGroup, AccountStatus, NormalBalance } from '../../../shared/types/account';
 
 export interface Account {
+  accountId: number;
+  branchId: number;
+  branch: BranchSummary;
+  reportGroup: string | null;
   code: string;
   name: string;
   group: AccountGroup;
@@ -12,7 +17,11 @@ export interface Account {
   updatedAt: string;
 }
 
+export interface ReportGroupOption { value: string; label: string; kategori_akun: AccountGroup }
+
 export interface AccountListQuery {
+  branchId?: number;
+  reportGroup?: string;
   search: string;
   group: '' | AccountGroup;
   status: '' | AccountStatus;
@@ -28,6 +37,7 @@ export interface PaginatedAccountResult {
 }
 
 export interface CreateAccountRequest {
+  reportGroup: string;
   code: string;
   name: string;
   group: AccountGroup;
@@ -36,7 +46,7 @@ export interface CreateAccountRequest {
   status: AccountStatus;
 }
 
-export type UpdateAccountRequest = CreateAccountRequest;
+export type UpdateAccountRequest = CreateAccountRequest & { confirmReportGroupChange?: boolean };
 
 export interface AccountImportResult {
   created: number;

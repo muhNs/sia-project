@@ -1,3 +1,4 @@
+import { decimalToMinor, minorToDecimal } from '@/shared/money';
 import axios from 'axios';
 import { publicApi } from '@/lib/http';
 import { USE_MOCK_API } from '@/shared/config';
@@ -12,6 +13,7 @@ import type {
   AgentThreadSummary,
   AgentTransaction,
   AgentTransactionStatus,
+  AgentTransactionSummary,
   AssistantMessage,
   CreateAgentThreadRequest,
   AgentModelCatalog,
@@ -24,6 +26,7 @@ import type {
   ApiThreadModel,
   ApiThreadPage,
   ApiThreadSummary,
+  ApiTransactionSelectionAction,
   ApiValidationIssue,
 } from './aiAssistant.contract';
 
@@ -90,13 +93,21 @@ function mapThreadStatus(status: string): AgentThreadStatus {
 }
 
 function mapTransactionStatus(status: string, saved: boolean): AgentTransactionStatus {
-  if (saved || status === 'DRAFT_SAVED') return 'DRAFT_SAVED';
+  if (status === 'CANCELLED') return 'CANCELLED';
+  if (saved) return 'DRAFT_SAVED';
   if (status === 'VALID') return 'READY_FOR_REVIEW';
   if (status === 'NEEDS_CLARIFICATION') return 'NEEDS_CLARIFICATION';
   return 'NEEDS_CORRECTION';
 }
 
 function mapSnapshot(input: ApiSnapshot): AgentThreadSnapshot {
+  const savedJournals = input.saved_journals.map((journal) => ({
+    transactionId: journal.transaction_id,
+    journalId: journal.journal_id,
+    journalCode: journal.transaction_code,
+  }));
+  const savedIds = new Set(savedJournals.map((journal) => journal.transactionId));
+  const summary = input.transaction_summary;
   return {
     threadId: input.thread_id,
     title: input.title,
@@ -116,13 +127,13 @@ function mapSnapshot(input: ApiSnapshot): AgentThreadSnapshot {
       content: message.content,
       createdAt: input.created_at,
     }]),
-    transactions: input.transactions.map((transaction, index) => ({
+    transactions: input.transactions.map((transaction) => ({
       transactionId: transaction.transaction_id,
-      sequence: index + 1,
+      sequence: transaction.sequence,
       title: transaction.description,
       description: transaction.description,
       transactionDate: transaction.transaction_date ?? '',
-      status: mapTransactionStatus(transaction.status, input.status === 'DRAFT_SAVED'),
+      status: mapTransactionStatus(transaction.status, savedIds.has(transaction.transaction_id)),
       sourceStatus: transaction.status,
       candidates: transaction.candidates,
       llmOrigins: transaction.llm_origins,
@@ -133,6 +144,7 @@ function mapSnapshot(input: ApiSnapshot): AgentThreadSnapshot {
         debit: line.debit,
         credit: line.credit,
       })),
+      referenceIds: transaction.reference_ids ?? [],
       totalDebit: transaction.total_debit,
       totalCredit: transaction.total_credit,
       validationErrors: [...transaction.issues, ...transaction.edit_issues].map(issueMessage),
@@ -142,13 +154,21 @@ function mapSnapshot(input: ApiSnapshot): AgentThreadSnapshot {
             options: [],
           }
         : undefined,
-    })),
+    })).sort((left, right) => left.sequence - right.sequence),
+    transactionSummary: {
+      total: summary.total,
+      active: summary.active,
+      cancelled: summary.cancelled,
+      valid: summary.valid,
+      needsClarification: summary.needs_clarification,
+      needsCorrection: summary.needs_correction,
+      totalDebit: summary.total_debit,
+      totalCredit: summary.total_credit,
+      ready: summary.ready,
+    },
+    affectedTransactionIds: input.affected_transaction_ids ?? [],
     canApprove: input.can_approve,
-    savedJournals: (input.saved_journals ?? []).map((journal) => ({
-      transactionId: journal.transaction_id,
-      journalId: journal.journal_id,
-      journalCode: journal.transaction_code,
-    })),
+    savedJournals,
   };
 }
 
@@ -377,6 +397,24 @@ function canApprove(transactions: AgentTransaction[]): boolean {
   return transactions.length > 0 && transactions.every((item) => item.status === 'READY_FOR_REVIEW');
 }
 
+function mockTransactionSummary(transactions: AgentTransaction[], ready: boolean): AgentTransactionSummary {
+  const active = transactions.filter((item) => item.status !== 'CANCELLED');
+  const sum = (key: 'totalDebit' | 'totalCredit') => minorToDecimal(
+    active.reduce((total, item) => total + decimalToMinor(item[key] ?? '0'), 0n),
+  );
+  return {
+    total: transactions.length,
+    active: active.length,
+    cancelled: transactions.length - active.length,
+    valid: active.filter((item) => item.status === 'READY_FOR_REVIEW' || item.status === 'DRAFT_SAVED').length,
+    needsClarification: active.filter((item) => item.status === 'NEEDS_CLARIFICATION').length,
+    needsCorrection: active.filter((item) => item.status === 'NEEDS_CORRECTION').length,
+    totalDebit: sum('totalDebit'),
+    totalCredit: sum('totalCredit'),
+    ready,
+  };
+}
+
 function summaryFromSnapshot(snapshot: AgentThreadSnapshot): AgentThreadSummary {
   const lastMessage = snapshot.messages.at(-1)?.content ?? '';
   return {
@@ -401,10 +439,21 @@ function saveSnapshot(snapshot: AgentThreadSnapshot) {
 function mockSnapshot(threadId: string): AgentThreadSnapshot {
   const snapshot = readMockStore().threads.find((thread) => thread.threadId === threadId);
   if (!snapshot) throw new Error('Sesi AI tidak ditemukan.');
-  return structuredClone(snapshot);
+  const current = structuredClone(snapshot);
+  current.transactionSummary = mockTransactionSummary(current.transactions, current.canApprove);
+  current.affectedTransactionIds ??= [];
+  current.waitingFor = current.status === 'DRAFT_SAVED' || current.status === 'CANCELLED' ? null : 'human_review';
+  return current;
 }
 
 function toApiAction(action: AgentThreadAction) {
+  if (action.action === 'cancel_transaction' || action.action === 'restore_transaction') {
+    return {
+      action: action.action,
+      proposal_version: action.proposalVersion,
+      transaction_ids: action.transactionIds,
+    } satisfies ApiTransactionSelectionAction;
+  }
   if (action.action === 'clarify') {
     return {
       action: action.action,
@@ -422,9 +471,9 @@ function toApiAction(action: AgentThreadAction) {
         description: action.transaction.description,
         transaction_date: action.transaction.transactionDate,
         lines: action.transaction.lines.map((line) => ({
-          account_code: line.accountCode,
-          debit: decimal(Number(line.debit) || 0),
-          credit: decimal(Number(line.credit) || 0),
+          accountCode: line.accountCode,
+          debit: minorToDecimal(decimalToMinor(line.debit || 0)),
+          credit: minorToDecimal(decimalToMinor(line.credit || 0)),
         })),
       },
     };
@@ -481,7 +530,10 @@ async function mockCreateThread(
     proposalVersion: 1,
     messages,
     transactions,
+    transactionSummary: mockTransactionSummary(transactions, canApprove(transactions)),
+    affectedTransactionIds: [],
     canApprove: canApprove(transactions),
+    waitingFor: 'human_review',
     savedJournals: [],
     modelKey: request.modelKey ?? 'demo',
     canRetry: false,
@@ -513,16 +565,40 @@ async function mockAction(
   if (current.status === 'CANCELLED' || current.status === 'DRAFT_SAVED') {
     throw new Error('Sesi ini sudah selesai.');
   }
+  current.affectedTransactionIds = [];
   if (action.action === 'cancel') {
     current.status = 'CANCELLED';
     current.canApprove = false;
+    current.waitingFor = null;
+    current.transactionSummary.ready = false;
     current.updatedAt = now;
     saveSnapshot(current);
     return structuredClone(current);
   }
 
+  if (action.action === 'cancel_transaction' || action.action === 'restore_transaction') {
+    const ids = new Set(action.transactionIds);
+    const targets = current.transactions.filter((item) => ids.has(item.transactionId));
+    if (!ids.size || ids.size > 100 || ids.size !== action.transactionIds.length || targets.length !== ids.size) {
+      throw new Error('Pilihan transaksi tidak dapat digunakan.');
+    }
+    const cancelling = action.action === 'cancel_transaction';
+    for (const transaction of targets) {
+      if (cancelling === (transaction.status === 'CANCELLED')) continue;
+      if (cancelling) transaction.status = 'CANCELLED';
+      else if (transaction.clarification && !transaction.lines.length) transaction.status = 'NEEDS_CLARIFICATION';
+      else Object.assign(transaction, validateTransaction(transaction, accounts));
+      current.affectedTransactionIds.push(transaction.transactionId);
+    }
+    if (!current.affectedTransactionIds.length) return current;
+  }
+
   if (action.action === 'clarify') {
-    const transaction = current.transactions.find((item) => item.transactionId === action.transactionId);
+    const active = current.transactions.filter((item) => item.status !== 'CANCELLED');
+    const waiting = active.filter((item) => item.status === 'NEEDS_CLARIFICATION');
+    const transaction = action.transactionId
+      ? active.find((item) => item.transactionId === action.transactionId)
+      : waiting.length === 1 ? waiting[0] : undefined;
     if (!transaction?.clarification) throw new Error('Klarifikasi transaksi tidak ditemukan.');
     const answer = action.answer.trim();
     if (!answer) throw new Error('Jawaban klarifikasi tidak boleh kosong.');
@@ -553,7 +629,7 @@ async function mockAction(
 
   if (action.action === 'edit') {
     const index = current.transactions.findIndex((item) => item.transactionId === action.transactionId);
-    if (index < 0) throw new Error('Transaksi yang diedit tidak ditemukan.');
+    if (index < 0 || current.transactions[index].status === 'CANCELLED') throw new Error('Transaksi yang diedit tidak ditemukan.');
     const next: AgentTransaction = {
       ...current.transactions[index],
       description: action.transaction.description,
@@ -574,30 +650,30 @@ async function mockAction(
 
   if (action.action !== 'approve') current.proposalVersion += 1;
   current.updatedAt = now;
-  current.status = threadStatus(current.transactions);
-  current.canApprove = canApprove(current.transactions);
+  const activeTransactions = current.transactions.filter((item) => item.status !== 'CANCELLED');
+  current.status = activeTransactions.length ? threadStatus(activeTransactions) : 'READY_FOR_REVIEW';
+  current.canApprove = canApprove(activeTransactions);
 
   if (action.action === 'approve') {
     if (!current.canApprove) throw new Error('Selesaikan klarifikasi atau koreksi sebelum menyimpan batch.');
     const result = await createJournalDraftBatch({
-      journals: current.transactions.map(draftFromTransaction),
+      journals: activeTransactions.map(draftFromTransaction),
       source: 'AI_AGENT',
       type: 'GENERAL',
       idempotencyKey: action.requestId ?? `${threadId}:${action.proposalVersion}`,
       proposalId: current.threadId,
       proposalVersion: current.proposalVersion,
     });
-    current.savedJournals = current.transactions.map((transaction, index) => ({
+    current.savedJournals = activeTransactions.map((transaction, index) => ({
       transactionId: transaction.transactionId,
       journalId: result.journalIds[index],
       journalCode: result.transactionCodes[index],
     }));
-    current.transactions = current.transactions.map((transaction) => ({
-      ...transaction,
-      status: 'DRAFT_SAVED',
-    }));
+    current.transactions = current.transactions.map((transaction) => transaction.status === 'CANCELLED'
+      ? transaction : { ...transaction, status: 'DRAFT_SAVED' });
     current.status = 'DRAFT_SAVED';
     current.canApprove = false;
+    current.waitingFor = null;
     current.messages.push({
       id: crypto.randomUUID(),
       role: 'assistant',
@@ -606,16 +682,17 @@ async function mockAction(
     });
   }
 
+  current.transactionSummary = mockTransactionSummary(current.transactions, current.canApprove);
   saveSnapshot(current);
   return structuredClone(current);
 }
 
 export function getStoredActiveThreadId(): string | null {
-  return typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(ACTIVE_THREAD_KEY);
+  return !USE_MOCK_API || typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(ACTIVE_THREAD_KEY);
 }
 
 export function storeActiveThreadId(threadId: string | null) {
-  if (typeof sessionStorage === 'undefined') return;
+  if (!USE_MOCK_API || typeof sessionStorage === 'undefined') return;
   if (threadId) sessionStorage.setItem(ACTIVE_THREAD_KEY, threadId);
   else sessionStorage.removeItem(ACTIVE_THREAD_KEY);
 }
@@ -748,8 +825,8 @@ export function toEditorTransaction(transaction: AgentTransaction): DraftJournal
     lines: transaction.lines.map((line) => ({
       clientId: line.clientId,
       accountCode: line.accountCode,
-      debit: numberValue(line.debit) || '',
-      credit: numberValue(line.credit) || '',
+      debit: decimalToMinor(line.debit) ? line.debit : '',
+      credit: decimalToMinor(line.credit) ? line.credit : '',
     })),
   };
 }

@@ -1,12 +1,11 @@
 import { Bot, ChevronRight, History } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PAGE_ROUTES } from '@/constants/navigation'
-import { storeActiveThreadId } from '@/features/ai-agent/api/aiAssistant.api'
 import { formatCurrency, formatShare, percentageWidth, widgetMessage } from '../dashboardPresentation'
 import type { RecentAiActivity, TopAccounts } from '../types/dashboard.types'
 import { DashboardCard, WidgetNotice } from './DashboardCard'
 
-export function TopAccountsCard({ data }: { data: TopAccounts }) {
+export function TopAccountsCard({ data, branchId }: { data: TopAccounts; branchId?: number }) {
   return (
     <DashboardCard title="Top Akun" subtitle="5 akun aset dengan saldo terbesar" className="dashboard-top-accounts">
       {data.items.length ? (
@@ -14,6 +13,7 @@ export function TopAccountsCard({ data }: { data: TopAccounts }) {
           <ol className="space-y-2">
             {data.items.map(account => {
               const search = new URLSearchParams({ accountCode: account.accountCode, asOf: data.asOf })
+              if (branchId) search.set('branchId', String(branchId))
               return (
                 <li key={account.accountCode}>
                   <Link
@@ -56,8 +56,7 @@ export function ActivityCard({ data, timezone }: { data: RecentAiActivity; timez
   const canOpenAgent = data.actionCode === 'OPEN_AI_AGENT'
 
   function openThread(threadId: string) {
-    storeActiveThreadId(threadId)
-    navigate(PAGE_ROUTES['ai-agent'])
+    navigate(PAGE_ROUTES['ai-agent'], { state: { threadId } })
   }
 
   return (

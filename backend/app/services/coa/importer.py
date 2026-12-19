@@ -16,7 +16,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.report_groups import parse_report_group_label
 from app.database.models.account import Account
+from app.database.models.user import User
+from app.middleware.branch_scope import lock_accountant_branch
 from app.database.models.enums import AccountCategory, AccountStatus, NormalBalance
 from app.services.coa.schemas import AccountImportResponse, AccountInput
 
@@ -28,6 +31,11 @@ _HEADERS = {
     "kode akun": "KODE",
     "akun": "AKUN",
     "nama akun": "AKUN",
+    "report_group": "REPORT_GROUP",
+    "report group": "REPORT_GROUP",
+    "grup laporan": "REPORT_GROUP",
+    "subkategori": "SUBKATEGORI",
+    "subkategori akun": "SUBKATEGORI",
 }
 _CATEGORIES = {
     "aset": AccountCategory.ASSET,
@@ -46,7 +54,10 @@ _DEFAULT_BALANCE = {
     AccountCategory.REVENUE: NormalBalance.CREDIT,
     AccountCategory.EXPENSE: NormalBalance.DEBIT,
 }
-_INPUT_FIELDS = {"kode_akun": "KODE", "nama_akun": "AKUN", "kategori_akun": "TYPE"}
+_INPUT_FIELDS = {
+    "kode_akun": "KODE", "nama_akun": "AKUN", "kategori_akun": "TYPE",
+    "report_group": "REPORT_GROUP", "subkategori_akun": "SUBKATEGORI",
+}
 
 
 def _problem(row: int | None, field: str, message: str) -> dict[str, object]:
@@ -164,9 +175,11 @@ def _parse(filename: str, content: bytes) -> list[_Record]:
             problems.append(_problem(header_row, canonical, "Header muncul lebih dari sekali."))
         else:
             positions[canonical] = index
-    for required in ("TYPE", "KODE", "AKUN"):
+    for required in ("TYPE", "KODE", "AKUN", "REPORT_GROUP"):
         if required not in positions:
-            problems.append(_problem(header_row, required, "Header wajib tidak ditemukan."))
+            message = ("Header REPORT_GROUP wajib diisi dengan kode atau label grup laporan."
+                       if required == "REPORT_GROUP" else "Header wajib tidak ditemukan.")
+            problems.append(_problem(header_row, required, message))
     if problems:
         raise AccountImportError(422, problems)
     if len(filled) == 1:
@@ -187,27 +200,44 @@ def _parse(filename: str, content: bytes) -> list[_Record]:
         if category is None:
             problems.append(_problem(row_number, "TYPE", "Kategori akun tidak dikenali."))
         try:
-            code = _code(cell("KODE"), row_number) if cell("KODE") is not None else ""
+            code = _code(cell("KODE"), row_number)
         except AccountImportError as exc:
             problems.extend(exc.errors)
             continue
         name = cell("AKUN")
         if category is None:
             continue
+        group_label = cell("REPORT_GROUP")
+        report_group = None
+        if group_label is None or not str(group_label).strip():
+            problems.append(_problem(row_number, "REPORT_GROUP", "Report Group wajib diisi."))
+        else:
+            try:
+                report_group = parse_report_group_label(category, str(group_label))
+            except ValueError as exc:
+                problems.append(_problem(row_number, "REPORT_GROUP", str(exc)))
         balance = _DEFAULT_BALANCE[category]
         if category == AccountCategory.EQUITY and isinstance(name, str) and re.search(r"(?<!\w)prive(?!\w)", name, re.IGNORECASE):
             balance = NormalBalance.DEBIT
         try:
-            payload = AccountInput.model_validate({
+            values_to_validate = {
                 "kode_akun": code,
                 "nama_akun": name if name is not None else "",
                 "kategori_akun": category,
+                "report_group": report_group,
                 "saldo_normal": balance,
                 "status": AccountStatus.ACTIVE,
-            })
+            }
+            if "SUBKATEGORI" in positions:
+                subcategory = cell("SUBKATEGORI")
+                values_to_validate["subkategori_akun"] = None if _empty([subcategory]) else subcategory
+            payload = AccountInput.model_validate(values_to_validate)
         except ValidationError as exc:
             for error in exc.errors():
-                field = _INPUT_FIELDS.get(str(error["loc"][0]), "file")
+                location = error["loc"] or ("report_group",)
+                field = _INPUT_FIELDS.get(str(location[0]), "file")
+                if field == "REPORT_GROUP" and report_group is None:
+                    continue  # Already reported using the import column's message.
                 problems.append(_problem(row_number, field, str(error["msg"])))
             continue
         key = _code_key(payload.kode_akun)
@@ -221,19 +251,24 @@ def _parse(filename: str, content: bytes) -> list[_Record]:
     return records
 
 
-def _conflicts(db: Session, records: list[_Record]) -> tuple[list[_Record], int, list[dict[str, object]]]:
+def _conflicts(db: Session, records: list[_Record], branch_id: int) -> tuple[list[_Record], int, list[dict[str, object]]]:
     new: list[_Record] = []
     skipped = 0
     problems: list[dict[str, object]] = []
     for record in records:
         payload = record.payload
-        existing = db.scalar(select(Account).where(Account.kode_akun == payload.kode_akun))
+        existing = db.scalar(select(Account).where(
+            Account.branch_id == branch_id, Account.kode_akun == payload.kode_akun,
+        ).with_for_update())
         if existing is None:
             new.append(record)
         elif (
             _code_key(existing.kode_akun) == _code_key(payload.kode_akun)
             and existing.nama_akun == payload.nama_akun
             and existing.kategori_akun == payload.kategori_akun
+            and existing.report_group == payload.report_group
+            and ("subkategori_akun" not in payload.model_fields_set
+                 or existing.subkategori_akun == payload.subkategori_akun)
             and existing.saldo_normal == payload.saldo_normal
         ):
             skipped += 1
@@ -242,20 +277,18 @@ def _conflicts(db: Session, records: list[_Record]) -> tuple[list[_Record], int,
     return new, skipped, problems
 
 
-def import_accounts(db: Session, filename: str, content: bytes) -> AccountImportResponse:
+def import_accounts(db: Session, filename: str, content: bytes, actor: User) -> AccountImportResponse:
     records = _parse(filename, content)
-    new, skipped, conflicts = _conflicts(db, records)
-    if conflicts:
-        db.rollback()
-        raise AccountImportError(409, conflicts)
     try:
-        db.add_all(Account(**record.payload.model_dump()) for record in new)
+        branch_id = lock_accountant_branch(db, actor).id
+        new, skipped, conflicts = _conflicts(db, records, branch_id)
+        if conflicts:
+            raise AccountImportError(409, conflicts)
+        db.add_all(Account(branch_id=branch_id, **record.payload.model_dump()) for record in new)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        _, _, current_conflicts = _conflicts(db, records)
-        db.rollback()
-        raise AccountImportError(409, current_conflicts or [
+        raise AccountImportError(409, [
             _problem(None, "KODE", "Kode akun berbenturan dengan request lain.")
         ]) from exc
     except Exception:

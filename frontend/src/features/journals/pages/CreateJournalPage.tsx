@@ -1,12 +1,13 @@
+import { isAxiosError } from 'axios';
 import { ArrowLeft, Plus, Save } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { BatchSummary } from '../components/BatchSummary';
 import { TransactionCard } from '../components/TransactionCard';
 import { useCreateJournalBatch } from '../hooks/useCreateJournalBatch';
 import { useJournalAccountOptions } from '../hooks/useJournalAccountOptions';
 import { findDuplicateDraftTransactionIndexes } from '../journal.duplicates';
-import type { DraftJournalInput, JournalDraftPayload } from '../types/journal.types';
+import type { CreateJournalBatchRequest, DraftJournalInput, JournalDraftPayload } from '../types/journal.types';
 import { localToday, validateJournal } from '../journal.validation';
 
 function createEmptyTransaction(): DraftJournalInput {
@@ -26,7 +27,10 @@ export function CreateJournalPage() {
   const navigate = useNavigate();
   const { accounts, loading: accountsLoading, error: accountsError } = useJournalAccountOptions();
   const mutation = useCreateJournalBatch();
-  const idempotencyKey = useRef(crypto.randomUUID());
+  const submission = useRef<CreateJournalBatchRequest>(null);
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const [uncertain, setUncertain] = useState(false);
   const [transactions, setTransactions] = useState<DraftJournalInput[]>(() => [createEmptyTransaction()]);
   const [formError, setFormError] = useState('');
 
@@ -37,20 +41,22 @@ export function CreateJournalPage() {
     () => findDuplicateDraftTransactionIndexes(transactions),
     [transactions],
   );
-  const allValid = accounts.length > 0 && validations.every(validation => validation.isValid);
+  const allValid = transactions.length <= 100 && accounts.length > 0 && validations.every(validation => validation.isValid);
 
   function payloadChanged() {
-    idempotencyKey.current = crypto.randomUUID();
+    submission.current = null;
     mutation.clearError();
   }
 
   function updateTransaction(clientId: string, value: DraftJournalInput) {
+    if (mutation.saving || uncertain) return;
     setTransactions(current => current.map(item => item.clientId === clientId ? value : item));
     setFormError('');
     payloadChanged();
   }
 
   function addTransaction() {
+    if (transactions.length >= 100 || mutation.saving || uncertain) return;
     const transaction = createEmptyTransaction();
     setTransactions(current => [...current, transaction]);
     setFormError('');
@@ -58,6 +64,7 @@ export function CreateJournalPage() {
   }
 
   function removeTransaction(clientId: string) {
+    if (mutation.saving || uncertain) return;
     setTransactions(current => current.filter(item => item.clientId !== clientId));
     setFormError('');
     payloadChanged();
@@ -76,27 +83,26 @@ export function CreateJournalPage() {
       description: transaction.description.trim(),
       lines: transaction.lines.map(line => ({
         accountCode: line.accountCode,
-        debit: Number(line.debit) || 0,
-        credit: Number(line.credit) || 0,
+        debit: line.debit || '0',
+        credit: line.credit || '0',
       })),
     }));
     try {
-      const result = await mutation.save({
-        journals: drafts,
-        type: 'GENERAL',
-        source: 'MANUAL',
-        idempotencyKey: idempotencyKey.current,
-      });
+      submission.current ??= { journals: drafts, type: 'GENERAL', source: 'MANUAL', idempotencyKey: crypto.randomUUID() };
+      const result = await mutation.save(submission.current);
+      if (!active.current) return;
       navigate('/journals', {
-        state: { journalNotice: `${result.created} jurnal berhasil disimpan sebagai DRAFT (${result.transactionCodes.join(', ')}).` },
+        state: { journalNotice: `${result.created} jurnal berhasil disimpan sebagai DRAFT (${result.transactionCodes.join(', ')}).`, cashMappingMissing: result.cashClassificationConfigured === false },
       });
-    } catch {
-      // Pesan mutasi ditampilkan di atas formulir.
+    } catch (error) {
+      if (isAxiosError(error) && (!error.response || error.response.status >= 500)) setUncertain(true);
+      else setUncertain(false);
     }
   }
 
   return (
     <section className="w-full rounded-xl border border-[#e6eaf2] bg-white p-4 sm:p-5">
+      {uncertain && <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Hasil penyimpanan belum diketahui. Simpan kembali untuk mengirim batch yang sama dengan kunci percobaan sebelumnya.</p>}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-[#e9ecf8] pb-5">
         <div className="flex items-center gap-3.5">
           <button type="button" onClick={() => navigate('/journals')} aria-label="Kembali ke daftar jurnal" className="grid size-[42px] shrink-0 place-items-center rounded-lg bg-[#eeebff] text-[#5047ff] hover:bg-[#e5e0ff]"><ArrowLeft size={20} /></button>
@@ -106,6 +112,7 @@ export function CreateJournalPage() {
       </div>
 
       {(formError || accountsError || mutation.error) && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-xs text-red-700">{formError || accountsError || mutation.error}</p>}
+      {!accountsLoading && !accountsError && !accounts.length && <p className="mb-3 text-sm text-amber-800">Belum ada akun aktif. <Link to="/coa" className="underline">Buka CoA</Link></p>}
       {accountsLoading && <p role="status" className="mb-4 rounded-lg bg-blue-50 px-3 py-3 text-xs text-blue-700">Memuat opsi akun aktif…</p>}
 
       <form onSubmit={event => { event.preventDefault(); void handleSave(); }} className="text-xs text-[#172033]">
@@ -124,7 +131,7 @@ export function CreateJournalPage() {
                 onRemove={() => removeTransaction(transaction.clientId)}
               />
             ))}
-            <button type="button" onClick={addTransaction} className="inline-flex items-center justify-center gap-2 self-start rounded-lg border border-[#cfd5ee] bg-white px-3 py-2.5 text-xs font-semibold text-[#304cff] hover:bg-blue-50"><Plus size={16} /> Tambah Transaksi</button>
+            <button type="button" onClick={addTransaction} disabled={mutation.saving || uncertain || transactions.length >= 100} className="inline-flex items-center justify-center gap-2 self-start rounded-lg border border-[#cfd5ee] bg-white px-3 py-2.5 text-xs font-semibold text-[#304cff] hover:bg-blue-50"><Plus size={16} /> Tambah Transaksi</button>
           </div>
           <BatchSummary transactions={transactions} validations={validations} />
         </div>

@@ -3,7 +3,10 @@ import type { AccountStatus, NormalBalance } from '@/shared/types/account';
 export type BalanceSide = NormalBalance | null;
 export type LedgerJournalType = 'GENERAL' | 'OPENING';
 
+import type { BranchSummary } from '@/features/branches/types/branch.types';
+
 export interface LedgerAccountOption {
+  id?: number;
   code: string;
   name: string;
   normalBalance: NormalBalance;
@@ -30,6 +33,7 @@ export interface LedgerEntry {
 }
 
 export interface LedgerFilters {
+  branchId?: number;
   accountCode: string;
   dateFrom: string;
   dateTo: string;
@@ -54,6 +58,7 @@ export interface LedgerPagination {
 }
 
 export interface LedgerExportResponse {
+  branch?: BranchSummary;
   account: LedgerAccountOption;
   period: LedgerPeriod;
   summary: LedgerSummary;

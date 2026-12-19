@@ -34,7 +34,7 @@ function snapshot(overrides = {}) {
     proposal_version: 3, can_approve: true,
     messages: [{ role: 'user', content: 'Tagihan listrik Rp350.000' }, { role: 'assistant', content: 'Siap ditinjau.' }],
     transactions: [{
-      transaction_id: 'tx-stable', description: 'Tagihan listrik', transaction_date: '2026-11-30', status: 'VALID',
+      transaction_id: 'tx-stable', sequence: 1, description: 'Tagihan listrik', transaction_date: '2026-11-30', status: 'VALID',
       lines: [
         { account_code: '5001', account_name: 'Beban listrik', debit: '350000.00', credit: '0.00' },
         { account_code: '1001', account_name: null, debit: '0.00', credit: '350000.00' },
@@ -42,7 +42,11 @@ function snapshot(overrides = {}) {
       total_debit: '350000.00', total_credit: '350000.00', questions: [], issues: [], edit_issues: [],
       candidates: {}, facts: {}, llm_origins: [{ model_key: 'gemini', node: 'parse_and_clarify' }],
     }],
-    saved_journals: [], domain_question: null, closure_reason: null,
+    transaction_summary: {
+      total: 1, active: 1, cancelled: 0, valid: 1, needs_clarification: 0, needs_correction: 0,
+      total_debit: '350000.00', total_credit: '350000.00', ready: true,
+    },
+    affected_transaction_ids: [], saved_journals: [], domain_question: null, closure_reason: null,
     waiting_for: 'human_review', can_retry: false, model_usage: [], ...overrides,
   };
 }
@@ -57,6 +61,7 @@ function setup(respond) {
   };
   const api = loadTypeScript('src/features/ai-agent/api/aiAssistant.api.ts', {
     '@/lib/http': http,
+    '@/shared/money': loadTypeScript('src/shared/money.ts', {}),
     '@/shared/config': { USE_MOCK_API: false },
     '@/features/journals/api/journal.api': { createJournalDraftBatch: () => { throw new Error('Live approval must use the agent endpoint'); } },
     '@/features/journals/journal.validation': { localToday: () => '2026-11-30' },
@@ -122,6 +127,65 @@ test('clarification targets stable IDs and domain clarification omits transactio
   assert.deepEqual(payload(calls[1]), { action: 'clarify', proposal_version: 3, answer: 'Transaksi usaha' });
 });
 
+test('transaction selection sends stable IDs and maps server summary and restored issues', async () => {
+  const raw = snapshot();
+  const electricity = { ...raw.transactions[0], sequence: 3 };
+  const loan = { ...electricity, transaction_id: 'tx-loan', sequence: 1, status: 'CANCELLED' };
+  const other = { ...loan, transaction_id: 'tx-other', sequence: 2 };
+  const cancelled = snapshot({
+    transactions: [electricity, other, loan], affected_transaction_ids: ['tx-loan', 'tx-other'],
+    transaction_summary: { ...raw.transaction_summary, total: 3, active: 1, cancelled: 2 },
+    proposal_version: 4,
+  });
+  const restored = snapshot({
+    transactions: [electricity, other, { ...loan, status: 'NEEDS_CORRECTION', issues: [{ message: 'Akun dinonaktifkan' }] }],
+    transaction_summary: { ...raw.transaction_summary, total: 3, active: 2, cancelled: 1, needs_correction: 1, ready: false },
+    affected_transaction_ids: ['tx-loan'], proposal_version: 5, can_approve: false,
+  });
+  const { api, calls } = setup((config) => payload(config).action === 'cancel_transaction' ? cancelled : restored);
+  const first = await api.actOnAgentThread('thread-123', {
+    action: 'cancel_transaction', proposalVersion: 3, transactionIds: ['tx-loan', 'tx-other'],
+  }, []);
+  const second = await api.actOnAgentThread('thread-123', {
+    action: 'restore_transaction', proposalVersion: 4, transactionIds: ['tx-loan'],
+  }, []);
+  assert.equal(calls[0].url, '/ai-agent/threads/thread-123/actions');
+  assert.deepEqual(payload(calls[0]), { action: 'cancel_transaction', proposal_version: 3, transaction_ids: ['tx-loan', 'tx-other'] });
+  assert.deepEqual(payload(calls[1]), { action: 'restore_transaction', proposal_version: 4, transaction_ids: ['tx-loan'] });
+  assert.deepEqual(first.transactions.map(({ sequence, status }) => [sequence, status]), [[1, 'CANCELLED'], [2, 'CANCELLED'], [3, 'READY_FOR_REVIEW']]);
+  assert.deepEqual(first.affectedTransactionIds, ['tx-loan', 'tx-other']);
+  assert.deepEqual(first.transactionSummary, {
+    total: 3, active: 1, cancelled: 2, valid: 1, needsClarification: 0, needsCorrection: 0,
+    totalDebit: '350000.00', totalCredit: '350000.00', ready: true,
+  });
+  assert.equal(second.transactions[0].status, 'NEEDS_CORRECTION');
+  assert.deepEqual(second.transactions[0].validationErrors, ['Akun dinonaktifkan']);
+  assert.equal(second.canApprove, false);
+});
+
+test('saved journals map by transaction ID and cancelled proposals retain their status', async () => {
+  const raw = snapshot({ status: 'DRAFT_SAVED', can_approve: false, waiting_for: null });
+  const base = raw.transactions[0];
+  raw.transactions = [
+    { ...base, sequence: 4, transaction_id: 'tx-four' },
+    { ...base, sequence: 2, transaction_id: 'tx-two', status: 'CANCELLED' },
+    { ...base, sequence: 3, transaction_id: 'tx-three' },
+    base,
+  ];
+  raw.saved_journals = [
+    { transaction_id: 'tx-four', journal_id: 44, transaction_code: 'JU-44' },
+    { transaction_id: 'tx-stable', journal_id: 11, transaction_code: 'JU-11' },
+  ];
+  const { api } = setup(() => raw);
+  const result = await api.getAgentThread('thread-123');
+  assert.deepEqual(result.transactions.map(({ sequence, status }) => [sequence, status]), [
+    [1, 'DRAFT_SAVED'], [2, 'CANCELLED'], [3, 'READY_FOR_REVIEW'], [4, 'DRAFT_SAVED'],
+  ]);
+  assert.deepEqual(result.savedJournals.map(({ transactionId, journalId }) => [transactionId, journalId]), [
+    ['tx-four', 44], ['tx-stable', 11],
+  ]);
+});
+
 test('edit nests changes and excludes response/editor-only fields', async () => {
   const { api, calls } = setup(() => snapshot());
   await api.actOnAgentThread('thread-123', {
@@ -134,8 +198,8 @@ test('edit nests changes and excludes response/editor-only fields', async () => 
   assert.deepEqual(payload(calls[0]), {
     action: 'edit', proposal_version: 3, transaction_id: 'tx-stable',
     changes: { description: 'Listrik kantor', transaction_date: '2026-11-30', lines: [
-      { account_code: '5001', debit: '350000.00', credit: '0.00' },
-      { account_code: '1001', debit: '0.00', credit: '350000.00' },
+      { accountCode: '5001', debit: '350000.00', credit: '0.00' },
+      { accountCode: '1001', debit: '0.00', credit: '350000.00' },
     ] },
   });
 });

@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import { reportGroupLabel, reportRupiah, type ReportDocumentData } from '../reportPresentation'
+import { reportRupiah, type ReportDocumentData } from '../reportPresentation'
 
 interface ReportDocumentProps {
   report: ReportDocumentData
@@ -7,19 +7,21 @@ interface ReportDocumentProps {
 }
 
 export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
-  const { entity, title, period, sections, totals, balanceStatus } = report
+  const { heading, title, period, branch, sections, totals, balanceStatus, mappingWarning } = report
 
   return (
     <article ref={documentRef} className="report-document min-w-0 rounded-xl border border-[#e6eaf2] bg-white px-4 py-7 sm:px-10 sm:py-9">
       <header className="mb-7 space-y-2 border-b border-slate-200 pb-6 text-center">
-        <p className="text-sm font-semibold tracking-wide text-slate-600">{entity}</p>
+        <p className="text-sm font-semibold tracking-wide text-slate-600">{heading}</p>
+        {branch && <p className="text-sm text-slate-600">Kode cabang {branch.code}</p>}
         <h2 className="text-xl font-bold tracking-tight text-slate-900">{title}</h2>
         <p className="text-xs text-slate-500">{period}</p>
-        <p className="text-[10px] text-slate-500">Disajikan dalam Rupiah</p>
+        <p className="text-xs text-slate-500">Disajikan dalam Rupiah (IDR)</p>
+        {mappingWarning && <p className="hidden text-xs print:block">{mappingWarning}</p>}
       </header>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[360px] text-left text-xs">
+        <table className="w-full min-w-[360px] text-left text-[13px]">
           <caption className="sr-only">{title} · {period}</caption>
           <thead>
             <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
@@ -28,13 +30,16 @@ export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
               <th scope="col" className="py-3 text-right font-medium">Nominal (Rp)</th>
             </tr>
           </thead>
-          {sections.map(section => (
-            <tbody key={section.category}>
-              <tr className="bg-slate-50">
+          {sections.map((section, index) => (
+            <tbody key={section.key}>
+              {index > 0 && section.title && (
+                <tr aria-hidden="true" className="break-after-avoid"><td colSpan={3} className="h-5" /></tr>
+              )}
+              {section.title && <tr className="bg-slate-50">
                 <th scope="rowgroup" colSpan={3} className="px-2 py-3 font-semibold uppercase tracking-wide text-slate-700">
                   {section.title}
                 </th>
-              </tr>
+              </tr>}
               {section.rows.map(row => (
                 <tr key={row.code} className="border-b border-slate-50">
                   <td className="py-3 text-slate-500">{row.code}</td>
@@ -42,23 +47,12 @@ export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
                   <td className="whitespace-nowrap py-3 text-right tabular-nums text-slate-800">{reportRupiah(row.amountMinor)}</td>
                 </tr>
               ))}
-              {section.subtotals.map(subtotal => (
-                <tr key={`${subtotal.category}:${subtotal.reportGroup}`} className="bg-slate-50/50 text-slate-600">
-                  <th scope="row" colSpan={2} className="py-2 pl-2 font-medium">Subtotal {reportGroupLabel(subtotal.reportGroup)}</th>
-                  <td className="whitespace-nowrap py-2 text-right tabular-nums">{reportRupiah(subtotal.amountMinor)}</td>
-                </tr>
-              ))}
-              {section.adjustments?.map(({ label, amountMinor }) => (
-                <tr key={label} className="text-slate-700">
-                  <th scope="row" colSpan={2} className="py-3 font-medium">{label}</th>
+              {section.totals.map(({ label, amountMinor }) => (
+                <tr key={label} className="border-t border-slate-200 font-semibold text-slate-800">
+                  <th scope="row" colSpan={2} className="py-3">{label}</th>
                   <td className="whitespace-nowrap py-3 text-right tabular-nums">{reportRupiah(amountMinor)}</td>
                 </tr>
               ))}
-              <tr className="border-t border-slate-200 font-semibold text-slate-800">
-                <th scope="row" colSpan={2} className="py-3.5">{section.total.label}</th>
-                <td className="whitespace-nowrap py-3.5 text-right tabular-nums">{reportRupiah(section.total.amountMinor)}</td>
-              </tr>
-              <tr aria-hidden="true"><td colSpan={3} className="h-4" /></tr>
             </tbody>
           ))}
           <tfoot>

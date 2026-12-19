@@ -13,6 +13,26 @@ REFRESH_COOKIE_NAME = "refresh_token"
 ACCESS_COOKIE_PATH = "/api/v1"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 
+NEW_PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 128
+_COMMON_PASSWORDS = frozenset({
+    "123456789012345",
+    "1234567890123456",
+    "12345678901234567890",
+    "adminadminadmin",
+    "administrator123",
+    "adminpassword123",
+    "iloveyou1234567",
+    "letmeinletmein123",
+    "password12345678",
+    "password123456789!",
+    "passwordpassword",
+    "passwordpassword123",
+    "qwerty1234567890",
+    "qwertyuiopasdfgh",
+    "qwertyuiopqwerty",
+})
+
 TokenType = Literal["access", "refresh"]
 _password_hash = PasswordHash.recommended()
 _dummy_password_hash = _password_hash.hash("not-a-real-password")
@@ -24,6 +44,20 @@ class TokenValidationError(Exception):
 
 class TokenExpiredError(TokenValidationError):
     pass
+
+
+def validate_new_password(password: str) -> None:
+    if not NEW_PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
+        raise ValueError(
+            f"Password baru harus sepanjang {NEW_PASSWORD_MIN_LENGTH}-{PASSWORD_MAX_LENGTH} karakter."
+        )
+    candidate = password.strip().casefold()
+    if len(set(candidate)) < 2 or candidate in _COMMON_PASSWORDS:
+        raise ValueError("Password baru terlalu mudah ditebak.")
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Password baru mengandung karakter Unicode yang tidak valid.") from None
 
 
 def hash_password(password: str) -> str:

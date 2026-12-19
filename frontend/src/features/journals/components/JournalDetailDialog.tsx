@@ -1,3 +1,4 @@
+import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
 import { CheckCircle2, Info, LockKeyhole, Pencil, Send } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import type { Journal } from '../types/journal.types';
@@ -19,11 +20,11 @@ export function JournalDetailDialog({
   onEdit,
   onPost,
   canManage = true,
-  manageDeniedReason = 'Hanya pemilik jurnal atau Admin yang dapat mengelola draft ini.',
+  manageDeniedReason = 'Hanya pembuat jurnal umum yang dapat mengelola draft ini.',
 }: JournalDetailDialogProps) {
   const totals = getJournalTotals(journal);
   const isDraft = journal.status === 'DRAFT';
-  const balanced = Math.round(totals.debit * 100) === Math.round(totals.credit * 100);
+  const balanced = totals.debit === totals.credit && totals.debit > 0n;
 
   return (
     <Modal
@@ -54,6 +55,7 @@ export function JournalDetailDialog({
         </div>
       }
     >
+      {journal.branch && <p className="mb-3 text-sm text-slate-600">{journal.branch.code} · {journal.branch.name}</p>}
       <dl className="mb-5 grid grid-cols-2 gap-4 rounded-xl border border-[#e6eaf2] bg-[#f8f9fd] p-4 sm:grid-cols-4">
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Tanggal transaksi</dt><dd className="text-xs font-semibold text-[#172033]">{formatJournalDate(journal.transactionDate)}</dd></div>
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Jenis jurnal</dt><dd className="text-xs font-semibold text-[#172033]">{journal.type === 'OPENING' ? 'Saldo Awal' : 'Jurnal Umum'}</dd></div>
@@ -71,8 +73,8 @@ export function JournalDetailDialog({
               <tr key={line.id}>
                 <td className="px-4 py-3 text-slate-500">{line.accountCode}</td>
                 <td className="px-4 py-3 font-medium text-[#172033]">{line.accountName}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{line.debit ? journalNumber.format(line.debit) : '—'}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{line.credit ? journalNumber.format(line.credit) : '—'}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatLedgerCurrency(String(line.debit), true).replace(/^Rp /, '')}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatLedgerCurrency(String(line.credit), true).replace(/^Rp /, '')}</td>
               </tr>
             ))}
           </tbody>

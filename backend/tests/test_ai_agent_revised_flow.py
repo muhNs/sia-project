@@ -8,6 +8,7 @@ import pytest
 
 from app.services.ai_agent.graph.checkpointer import open_sqlite_checkpointer
 from app.services.ai_agent.graph.planning import make_proposal
+from app.services.ai_agent.graph.revision import preserve_confirmed_facts
 from app.services.ai_agent.graph.workflow import WorkflowDependencies, WorkflowSession, build_workflow
 from app.services.ai_agent.schemas import AccountCandidate, JournalPlan, ParsedBatch, TransactionFacts
 from tests.test_ai_agent_workflow import FixedStore, FixedValidator, FixedAccounts
@@ -149,6 +150,19 @@ def test_foreign_account_and_changed_amount_are_rejected():
             {"role_id": "paying_bank", "account_code": "1003", "side": "CREDIT", "amount_source": "total"}]}))
     assert TransactionFacts(amount="3,250,000").amount == "3250000.00"
     assert TransactionFacts(amount="3,25 juta").amount == "3250000.00"
+    lines = [
+        {"role_id": "fee", "account_code": "6101", "side": "DEBIT", "amount_source": "total"},
+        {"role_id": "paying_bank", "account_code": "1003", "side": "CREDIT", "amount_source": "total"},
+    ]
+    with pytest.raises(ValueError, match="sesuai nominal"):
+        make_proposal(item, JournalPlan.model_validate({"lines": lines * 2}))
+
+
+def test_clarification_does_not_replace_amount_or_date_without_evidence():
+    original = TransactionFacts(amount="500000", transaction_date="2026-11-30")
+    generated = TransactionFacts(amount="750000", transaction_date="2026-12-15", payment="BANK")
+    result = preserve_confirmed_facts(original.model_dump(mode="json"), generated, "Dibayar lewat Bank BCA.")
+    assert (result["amount"], result["transaction_date"], result["payment"]) == ("500000.00", "2026-11-30", "BANK")
 
 
 def test_batch_clarification_updates_only_target_and_requires_new_version():

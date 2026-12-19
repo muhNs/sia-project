@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.database.models.account import Account
+from app.database.models.branch import Branch
+from tests.branch_fixtures import account_by_code
 from app.database.models.ai_agent_thread import AIAgentThread
 from app.database.models.enums import (
     AccountCategory, AccountStatus, JournalSource, JournalStatus, NormalBalance, UserRole,
@@ -56,9 +58,13 @@ class DatabaseWorkflowTests(unittest.TestCase):
             get_engine.cache_clear()
             command.upgrade(Config("alembic.ini"), "head")
             with Session(get_engine()) as db:
+                branch = Branch(code="AI", name="AI Test")
+                db.add(branch)
+                db.flush()
+                branch_id = branch.id
                 actor = User(
                     nama="AI Test", email="ai-test@example.com", password_hash="unused",
-                    role=UserRole.ADMIN, status=True,
+                    role=UserRole.ACCOUNTANT, status=True, branch_id=branch_id,
                 )
                 db.add(actor)
                 db.flush()
@@ -72,12 +78,12 @@ class DatabaseWorkflowTests(unittest.TestCase):
                     ("4001", "Pendapatan Jasa", AccountCategory.REVENUE, NormalBalance.CREDIT),
                 ):
                     db.add(Account(
-                        kode_akun=code, nama_akun=name, kategori_akun=category,
+                        branch_id=branch_id, kode_akun=code, nama_akun=name, kategori_akun=category,
                         saldo_normal=balance, status=AccountStatus.ACTIVE,
                     ))
                 db.commit()
             factory = lambda: Session(get_engine())
-            dependencies = database_dependencies(factory, user_id, LLMAdapter(ai_settings))
+            dependencies = database_dependencies(factory, user_id, branch_id, LLMAdapter(ai_settings))
             with TemporaryDirectory() as directory:
                 with open_sqlite_checkpointer(Path(directory) / "checkpoints.sqlite") as saver:
                     workflow = WorkflowSession(build_workflow(dependencies, saver), dependencies.store, catalog)
@@ -120,12 +126,12 @@ class DatabaseWorkflowTests(unittest.TestCase):
                         self.assertEqual(db.scalar(select(func.count()).select_from(JournalIdempotency)), 1)
                         other = User(
                             nama="Other", email="other@example.com", password_hash="unused",
-                            role=UserRole.ACCOUNTANT, status=True,
+                            role=UserRole.ACCOUNTANT, status=True, branch_id=branch_id,
                         )
                         db.add(other)
                         db.commit()
                         other_id = other.id
-                    other_dependencies = database_dependencies(factory, other_id, LLMAdapter(ai_settings))
+                    other_dependencies = database_dependencies(factory, other_id, branch_id, LLMAdapter(ai_settings))
                     other_workflow = WorkflowSession(
                         build_workflow(other_dependencies, saver), other_dependencies.store, catalog
                     )
@@ -141,14 +147,14 @@ class DatabaseWorkflowTests(unittest.TestCase):
                     changed_thread = str(uuid4())
                     workflow.start({"thread_id": changed_thread, "text": "Pendapatan jasa tunai Rp1.250.000"})
                     with Session(get_engine()) as db:
-                        db.get(Account, "4001").status = AccountStatus.INACTIVE
+                        account_by_code(db, "4001", branch_id).status = AccountStatus.INACTIVE
                         db.commit()
                     workflow.resume(changed_thread, {"action": "approve", "proposal_version": 1})
                     self.assertEqual(workflow.state(changed_thread)["status"], "NEEDS_CORRECTION")
                     with Session(get_engine()) as db:
                         self.assertEqual(db.scalar(select(func.count()).select_from(Journal)), 3)
                         self.assertIsNone(db.get(AIAgentThread, changed_thread).saved_journals)
-                        db.get(Account, "4001").status = AccountStatus.ACTIVE
+                        account_by_code(db, "4001", branch_id).status = AccountStatus.ACTIVE
                         db.commit()
 
                     failing_thread = str(uuid4())

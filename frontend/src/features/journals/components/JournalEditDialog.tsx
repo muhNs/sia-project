@@ -31,8 +31,8 @@ export function JournalEditDialog({ journal, accounts, existingCodes, onClose, o
       description: draft.description.trim(),
       lines: draft.lines.map(line => ({
         accountCode: line.accountCode,
-        debit: Number(line.debit) || 0,
-        credit: Number(line.credit) || 0,
+        debit: line.debit || '0',
+        credit: line.credit || '0',
       })),
     });
   }

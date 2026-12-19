@@ -7,6 +7,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from tests.branch_fixtures import create_sqlite_schema
+
 from app.core.security import hash_password
 from app.database.models.enums import UserRole
 from app.database.models.user import User
@@ -112,19 +114,7 @@ class OpeningBalanceApiTests(unittest.IsolatedAsyncioTestCase):
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-        schema = [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY, nama VARCHAR(100) NOT NULL, email VARCHAR(150) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL, status BOOLEAN NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE accounts (kode_akun VARCHAR(20) PRIMARY KEY, nama_akun VARCHAR(100) NOT NULL, kategori_akun VARCHAR(20) NOT NULL, subkategori_akun VARCHAR(100), saldo_normal VARCHAR(10) NOT NULL, status VARCHAR(10) NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE auth_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, session_id VARCHAR(64) UNIQUE NOT NULL, refresh_token_hash VARCHAR(255) NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE journals (id INTEGER PRIMARY KEY AUTOINCREMENT, nomor_jurnal VARCHAR(30) UNIQUE NOT NULL, tanggal DATE NOT NULL, deskripsi TEXT NOT NULL, jenis_jurnal VARCHAR(20) DEFAULT 'GENERAL' NOT NULL, status VARCHAR(20) DEFAULT 'DRAFT' NOT NULL, sumber VARCHAR(20) DEFAULT 'MANUAL' NOT NULL, numbering_mode VARCHAR(20) DEFAULT 'MANUAL' NOT NULL, opening_marker INTEGER GENERATED ALWAYS AS (CASE WHEN jenis_jurnal = 'OPENING' THEN 1 ELSE NULL END) STORED, created_by INTEGER NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE UNIQUE INDEX uq_journals_single_opening ON journals(opening_marker)",
-            "CREATE TABLE journal_details (id INTEGER PRIMARY KEY AUTOINCREMENT, journal_id INTEGER NOT NULL, line_no INTEGER NOT NULL, kode_akun VARCHAR(20) NOT NULL, debit DECIMAL(19,2) NOT NULL, kredit DECIMAL(19,2) NOT NULL, UNIQUE(journal_id,line_no))",
-            "CREATE TABLE journal_code_sequences (id INTEGER PRIMARY KEY AUTOINCREMENT, tanggal_pembuatan DATE NOT NULL, tipe_kode VARCHAR(3) NOT NULL, last_value INTEGER NOT NULL, UNIQUE(tanggal_pembuatan,tipe_kode))",
-            "CREATE TABLE journal_idempotencies (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, operation VARCHAR(30) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, payload_hash VARCHAR(64) NOT NULL, response_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, UNIQUE(user_id,operation,idempotency_key))",
-        ]
-        with cls.engine.begin() as connection:
-            for statement in schema:
-                connection.exec_driver_sql(statement)
+        create_sqlite_schema(cls.engine)
 
         def isolated_db():
             with Session(cls.engine, autoflush=False, expire_on_commit=False) as db:
@@ -155,7 +145,7 @@ class OpeningBalanceApiTests(unittest.IsolatedAsyncioTestCase):
             db.add_all(
                 [
                     User(id=1, nama="Admin", email="admin@example.com", password_hash=hash_password("Password-1"), role=UserRole.ADMIN, status=True),
-                    User(id=2, nama="Accountant", email="accountant@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, status=True),
+                    User(id=2, nama="Accountant", email="accountant@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, branch_id=1, status=True),
                 ]
             )
             db.commit()
@@ -169,7 +159,7 @@ class OpeningBalanceApiTests(unittest.IsolatedAsyncioTestCase):
                 ("1200", "Aset Nonaktif", "ASSET", "DEBIT", "INACTIVE"),
             ):
                 connection.exec_driver_sql(
-                    "INSERT INTO accounts (kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (?,?,?,?,?)",
+                    "INSERT INTO accounts (branch_id,kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (1,?,?,?,?,?)",
                     values,
                 )
 
@@ -200,7 +190,8 @@ class OpeningBalanceApiTests(unittest.IsolatedAsyncioTestCase):
 
         admin = await self.login("admin@example.com")
         forbidden = await request("GET", "/api/v1/opening-balance", cookies=admin)
-        self.assertEqual(forbidden.status_code, 403, forbidden.body)
+        self.assertEqual(forbidden.status_code, 422, forbidden.body)
+        self.assertEqual((await request("GET", "/api/v1/opening-balance?branchId=1", cookies=admin)).status_code, 200)
 
         accountant = await self.login("accountant@example.com")
         empty = await request("GET", "/api/v1/opening-balance", cookies=accountant)
@@ -237,7 +228,7 @@ class OpeningBalanceApiTests(unittest.IsolatedAsyncioTestCase):
 
         with self.engine.begin() as connection:
             general_id = connection.exec_driver_sql(
-                "INSERT INTO journals (nomor_jurnal,tanggal,deskripsi,jenis_jurnal,status,sumber,numbering_mode,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO journals (branch_id,nomor_jurnal,tanggal,deskripsi,jenis_jurnal,status,sumber,numbering_mode,created_by) VALUES (1,?,?,?,?,?,?,?,?)",
                 ("GENERAL-1", "2026-11-01", "Umum", "GENERAL", "DRAFT", "MANUAL", "MANUAL", 2),
             ).lastrowid
         wrong_type = await request(

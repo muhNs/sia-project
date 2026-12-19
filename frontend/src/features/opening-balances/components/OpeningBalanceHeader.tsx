@@ -5,19 +5,17 @@ interface Props {
   canSubmit: boolean;
   busy: boolean;
   posted: boolean;
+  canPost: boolean;
+  onPost: () => void;
   onReset: () => void;
   onImport: (file: File) => void;
 }
 
-export function OpeningBalanceHeader({ canSubmit, busy, posted, onReset, onImport }: Props) {
+export function OpeningBalanceHeader({ canSubmit, busy, posted, canPost, onPost, onReset, onImport }: Props) {
   const importInputId = useId();
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">Saldo Awal</h1>
-        <p className="mt-1 text-xs text-slate-500">Tetapkan jurnal pembuka dari akun CoA aktif.</p>
-      </div>
 
       <div className="flex flex-wrap gap-2">
         <input
@@ -54,8 +52,9 @@ export function OpeningBalanceHeader({ canSubmit, busy, posted, onReset, onImpor
           className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send aria-hidden="true" size={15} />
-          {busy ? 'Menyimpan & memposting…' : posted ? 'Sudah Diposting' : 'Simpan & Posting'}
+          {busy ? 'Memproses…' : 'Simpan Draft'}
         </button>
+        {canPost && <button type="button" disabled={busy} onClick={onPost} className="rounded-lg border border-blue-200 px-4 py-2 text-xs font-semibold text-blue-700 disabled:opacity-50">Posting</button>}
       </div>
     </header>
   );

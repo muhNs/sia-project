@@ -7,6 +7,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from tests.branch_fixtures import create_sqlite_schema
+
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.database.models.enums import UserRole
@@ -111,30 +113,16 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-        schema = [
-            "CREATE TABLE users (id INTEGER PRIMARY KEY, nama VARCHAR(100) NOT NULL, email VARCHAR(150) UNIQUE NOT NULL, password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL, status BOOLEAN NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE accounts (kode_akun VARCHAR(20) PRIMARY KEY, nama_akun VARCHAR(100) NOT NULL, kategori_akun VARCHAR(20) NOT NULL, subkategori_akun VARCHAR(100), saldo_normal VARCHAR(10) NOT NULL, status VARCHAR(10) NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE auth_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, session_id VARCHAR(64) UNIQUE NOT NULL, refresh_token_hash VARCHAR(255) NOT NULL, expires_at DATETIME NOT NULL, revoked_at DATETIME, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE journals (id INTEGER PRIMARY KEY AUTOINCREMENT, nomor_jurnal VARCHAR(30) UNIQUE NOT NULL, tanggal DATE NOT NULL, deskripsi TEXT NOT NULL, jenis_jurnal VARCHAR(20) DEFAULT 'GENERAL' NOT NULL, status VARCHAR(20) DEFAULT 'DRAFT' NOT NULL, sumber VARCHAR(20) DEFAULT 'MANUAL' NOT NULL, numbering_mode VARCHAR(20) DEFAULT 'MANUAL' NOT NULL, opening_marker INTEGER GENERATED ALWAYS AS (CASE WHEN jenis_jurnal = 'OPENING' THEN 1 ELSE NULL END) STORED, created_by INTEGER NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL)",
-            "CREATE TABLE journal_details (id INTEGER PRIMARY KEY AUTOINCREMENT, journal_id INTEGER NOT NULL, line_no INTEGER NOT NULL, kode_akun VARCHAR(20) NOT NULL, debit DECIMAL(19,2) NOT NULL, kredit DECIMAL(19,2) NOT NULL, UNIQUE(journal_id,line_no))",
-            "CREATE TABLE journal_code_sequences (id INTEGER PRIMARY KEY AUTOINCREMENT, tanggal_pembuatan DATE NOT NULL, tipe_kode VARCHAR(3) NOT NULL, last_value INTEGER NOT NULL, UNIQUE(tanggal_pembuatan,tipe_kode))",
-            "CREATE TABLE journal_idempotencies (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, operation VARCHAR(30) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, payload_hash VARCHAR(64) NOT NULL, response_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, UNIQUE(user_id,operation,idempotency_key))",
-        ]
-        with cls.engine.begin() as connection:
-            for statement in schema:
-                connection.exec_driver_sql(statement)
+        create_sqlite_schema(cls.engine, accounting_config={"journal_cash_bank_account_codes": ["1001", "1002"]})
 
         def isolated_db():
             with Session(cls.engine, autoflush=False, expire_on_commit=False) as db:
                 yield db
 
         app.dependency_overrides[get_db] = isolated_db
-        cls.original_cash_codes = get_settings().journal_cash_bank_account_codes
-        get_settings().journal_cash_bank_account_codes = ["1001", "1002"]
 
     @classmethod
     def tearDownClass(cls):
-        get_settings().journal_cash_bank_account_codes = cls.original_cash_codes
         app.dependency_overrides.pop(get_db, None)
         cls.engine.dispose()
 
@@ -156,8 +144,8 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
             db.add_all(
                 [
                     User(id=1, nama="Admin", email="admin@example.com", password_hash=hash_password("Password-1"), role=UserRole.ADMIN, status=True),
-                    User(id=2, nama="Accountant", email="accountant@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, status=True),
-                    User(id=3, nama="Other", email="other@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, status=True),
+                    User(id=2, nama="Accountant", email="accountant@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, branch_id=1, status=True),
+                    User(id=3, nama="Other", email="other@example.com", password_hash=hash_password("Password-1"), role=UserRole.ACCOUNTANT, branch_id=1, status=True),
                 ]
             )
             db.commit()
@@ -170,7 +158,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
                 ("9999", "Nonaktif", "EXPENSE", "DEBIT", "INACTIVE"),
             ):
                 connection.exec_driver_sql(
-                    "INSERT INTO accounts (kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (?,?,?,?,?)",
+                    "INSERT INTO accounts (branch_id,kode_akun,nama_akun,kategori_akun,saldo_normal,status) VALUES (1,?,?,?,?,?)",
                     values,
                 )
 
@@ -197,7 +185,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         }
 
     async def test_coa_import_and_ledger_export_http_contract(self):
-        csv_file = b"TYPE,KODE,AKUN\nEkuitas,3102,Prive\nAset,0011,Kas Baru\n"
+        csv_file = b"TYPE,KODE,AKUN,REPORT_GROUP\nEkuitas,3102,Prive,EKUITAS_LAIN\nAset,0011,Kas Baru,ASET_LANCAR\n"
         boundary = "coa-test-boundary"
         multipart = (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coa.csv\"\r\n"
@@ -217,7 +205,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         created = await request("POST", "/api/v1/coa/import", body=multipart, cookies=owner, headers=upload_headers)
         self.assertEqual(created.status_code, 201, created.body)
         self.assertEqual(created.json(), {"created": 2, "skipped": 0})
-        invalid_csv = b"TYPE,KODE,AKUN\nUnknown,0001,Salah\n"
+        invalid_csv = b"TYPE,KODE,AKUN,REPORT_GROUP\nUnknown,0001,Salah,ASET_LANCAR\n"
         invalid_body = (
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bad.csv\"\r\n"
             "Content-Type: text/csv\r\n\r\n"
@@ -230,7 +218,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeated.json(), {"created": 0, "skipped": 2})
         admin = await self.login("admin@example.com")
         admin_import = await request("POST", "/api/v1/coa/import", body=multipart, cookies=admin, headers=upload_headers)
-        self.assertEqual(admin_import.status_code, 200, admin_import.body)
+        self.assertEqual(admin_import.status_code, 403, admin_import.body)
         detail = await request("GET", "/api/v1/coa/3102", cookies=owner)
         self.assertEqual(detail.json()["saldo_normal"], "DEBIT")
 
@@ -251,7 +239,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted.status_code, 200, posted.body)
         exported = await request("GET", path, cookies=owner)
         self.assertEqual(exported.status_code, 200, exported.body)
-        self.assertEqual((await request("GET", path, cookies=admin)).status_code, 200)
+        self.assertEqual((await request("GET", path + "&branchId=1", cookies=admin)).status_code, 200)
         self.assertEqual(len(exported.json()["entries"]), 1)
         self.assertEqual(exported.json()["entries"][0]["runningBalance"], "100.00")
         self.assertEqual(exported.json()["summary"]["closingBalance"], "100.00")
@@ -305,7 +293,9 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         edit_payload = self.journal("MANUAL-002", "5001", "4001", "Diedit admin")
         denied = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=other, headers=HEADERS)
         self.assertEqual(denied.status_code, 403)
-        edited = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=admin, headers=HEADERS)
+        admin_edit = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=admin, headers=HEADERS)
+        self.assertEqual(admin_edit.status_code, 403)
+        edited = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=owner, headers=HEADERS)
         self.assertEqual(edited.status_code, 200, edited.body)
         self.assertEqual(edited.json()["transactionCode"], "MANUAL-002")
 
@@ -378,7 +368,8 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
 
         with self.engine.begin() as connection:
             connection.exec_driver_sql(
-                "UPDATE journal_details SET kode_akun = ? "
+                "UPDATE journal_details SET account_id = "
+                "(SELECT id FROM accounts WHERE branch_id = 1 AND kode_akun = ?) "
                 "WHERE journal_id = ? AND line_no = 2",
                 ("1001", journal_id),
             )

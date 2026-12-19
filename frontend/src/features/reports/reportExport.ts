@@ -1,9 +1,10 @@
 import { csvCell, csvDocument, csvTextCell } from '@/shared/csv'
-import { reportDecimal, reportGroupLabel, type ReportDocumentData } from './reportPresentation'
+import { reportDecimal, type ReportDocumentData } from './reportPresentation'
 
-export function reportCsv({ entity, title, period, sections, totals, balanceStatus }: ReportDocumentData): string {
+export function reportCsv({ heading, title, period, branch, sections, totals, balanceStatus, mappingWarning }: ReportDocumentData): string {
   const rows = [
-    [csvTextCell(entity)],
+    [csvTextCell(heading)],
+    ...(branch ? [[csvCell('Cabang'), csvTextCell(branch.code + ' · ' + branch.name)]] : []),
     [csvCell(title)],
     [csvCell(period)],
     [csvCell('Satuan'), csvCell('Rupiah')],
@@ -12,14 +13,11 @@ export function reportCsv({ entity, title, period, sections, totals, balanceStat
   ]
 
   for (const section of sections) {
-    rows.push([csvCell(section.title)])
+    if (section.title) rows.push([csvCell(section.title)])
     for (const row of section.rows) {
       rows.push([csvTextCell(row.code, true), csvTextCell(row.name), csvCell(reportDecimal(row.amountMinor))])
     }
-    for (const subtotal of section.subtotals) {
-      rows.push([csvCell(''), csvCell(`Subtotal ${reportGroupLabel(subtotal.reportGroup)}`), csvCell(reportDecimal(subtotal.amountMinor))])
-    }
-    for (const amount of [...(section.adjustments ?? []), section.total]) {
+    for (const amount of section.totals) {
       rows.push([csvCell(''), csvCell(amount.label), csvCell(reportDecimal(amount.amountMinor))])
     }
     rows.push([])
@@ -28,6 +26,7 @@ export function reportCsv({ entity, title, period, sections, totals, balanceStat
   for (const { label, amountMinor } of totals) {
     rows.push([csvCell(''), csvCell(label), csvCell(reportDecimal(amountMinor))])
   }
+  if (mappingWarning) rows.push([csvCell(''), csvCell(mappingWarning)])
   if (balanceStatus) rows.push([csvCell(''), csvCell('Status Neraca'), csvCell(balanceStatus)])
 
   return csvDocument(rows)

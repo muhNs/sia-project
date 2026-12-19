@@ -25,7 +25,9 @@ class FixedAccounts:
     }
 
     def search_active_accounts(self, query):
-        row = self.entries.get(query.lower())
+        row = self.entries.get(query.lower()) or next(
+            (entry for entry in self.entries.values() if query.lower() in (entry[0], entry[1].lower())), None,
+        )
         return [AccountCandidate(code=row[0], name=row[1], category=row[2])] if row else []
 
 
@@ -145,6 +147,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.workflow.state(thread_id)["status"], "CANCELLED")
         self.assertEqual(self.store.save_calls, 0)
 
+    def test_provider_failure_mid_batch_keeps_completed_plan(self):
+        thread_id = str(uuid4())
+
+        def fail_at_third_call(_):
+            if len(self.sdk.calls) == 3:
+                self.sdk.failures = [TimeoutError()] * 2
+
+        self.sdk.on_call = fail_at_third_call
+        with self.assertRaisesRegex(RuntimeError, "batas retry"):
+            self.workflow.start({"thread_id": thread_id,
+                                 "text": "Pendapatan jasa tunai Rp100.000\nPendapatan jasa tunai Rp200.000"})
+        state = self.workflow.state(thread_id)
+        self.assertEqual([item["status"] for item in state["transactions"]], ["VALID", "CLASSIFIED"])
+        before = state["transactions"][0]
+        calls = len(self.sdk.calls)
+        self.workflow.retry(thread_id)
+        after = self.workflow.state(thread_id)
+        self.assertEqual(after["transactions"][0], before)
+        self.assertEqual(after["status"], "READY_FOR_REVIEW")
+        self.assertEqual(len(self.sdk.calls) - calls, 1)
+
     def test_out_of_scope_and_domain_clarification(self):
         outside = str(uuid4())
         self.workflow.start({"thread_id": outside, "text": "Bagaimana cuaca hari ini?"})
@@ -220,8 +243,8 @@ class WorkflowTests(unittest.TestCase):
         workflow = WorkflowSession(graph, self.store, self.catalog)
         thread_id = str(uuid4())
         workflow.start({"thread_id": thread_id, "text": "Pendapatan jasa tunai Rp1.250.000"})
-        self.assertEqual(workflow.state(thread_id)["transactions"][0]["status"], "VALID")
-        self.assertEqual(validator.calls, 2)
+        self.assertEqual(workflow.state(thread_id)["transactions"][0]["status"], "NEEDS_CORRECTION")
+        self.assertEqual(validator.calls, 1)
 
     def test_all_incomplete_waits_in_parse_node(self):
         thread_id = str(uuid4())
@@ -242,7 +265,6 @@ class WorkflowTests(unittest.TestCase):
         self.workflow.start({"thread_id": thread_id, "text": "Catat transaksi tunai Rp100.000"})
         state = self.workflow.state(thread_id)
         target = state["transactions"][0]
-        self.assertEqual(target["facts"]["kind"], "UNKNOWN")
         self.assertEqual(target["status"], "NEEDS_CLARIFICATION")
         self.assertFalse(state["can_approve"])
         # An ordinary explanation of the activity completes the missing fact;
@@ -255,7 +277,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(revised["transactions"][0]["transaction_id"], target["transaction_id"])
         self.assertEqual(revised["transactions"][0]["facts"]["amount"], "100000.00")
         self.assertEqual(revised["transactions"][0]["facts"]["payment"], "CASH")
-        self.assertEqual(revised["transactions"][0]["facts"]["kind"], "REVENUE")
+        self.assertEqual(revised["transactions"][0]["proposal"]["lines"][1]["account_code"], "4001")
         self.assertEqual(revised["status"], "READY_FOR_REVIEW")
         self.assertTrue(revised["can_approve"])
         self.assertEqual(self.store.save_calls, 0)

@@ -3,13 +3,14 @@
 import re
 from datetime import date
 from decimal import Decimal
-from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, PlainSerializer, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer, model_validator
 from pydantic.alias_generators import to_camel
 
-from app.database.models.enums import AccountCategory
+from app.core.report_groups import ReportGroupValue
+from app.database.models.enums import AccountCategory, ReportGroup as ReportGroup
+from app.services.branches.schemas import BranchSummary
 
 
 def _validate_date_format(value: object) -> object:
@@ -33,6 +34,7 @@ class ReportModel(BaseModel):
 
 
 class ProfitLossQuery(ReportModel):
+    branch_id: str | None = Field(default=None, max_length=20)
     date_from: ReportDate
     date_to: ReportDate
 
@@ -44,46 +46,31 @@ class ProfitLossQuery(ReportModel):
 
 
 class BalanceSheetQuery(ReportModel):
+    branch_id: str | None = Field(default=None, max_length=20)
     as_of: ReportDate
-
-
-class ReportGroup(StrEnum):
-    ASET_LANCAR = "ASET_LANCAR"
-    ASET_TIDAK_LANCAR = "ASET_TIDAK_LANCAR"
-    LIABILITAS_JANGKA_PENDEK = "LIABILITAS_JANGKA_PENDEK"
-    LIABILITAS_JANGKA_PANJANG = "LIABILITAS_JANGKA_PANJANG"
-    MODAL = "MODAL"
-    SALDO_LABA = "SALDO_LABA"
-    EKUITAS_LAIN = "EKUITAS_LAIN"
-    PENJUALAN_BERSIH = "PENJUALAN_BERSIH"
-    PENGHASILAN_OPERASIONAL_LAIN = "PENGHASILAN_OPERASIONAL_LAIN"
-    PENGHASILAN_LAIN = "PENGHASILAN_LAIN"
-    HPP = "HPP"
-    BEBAN_OPERASIONAL = "BEBAN_OPERASIONAL"
-    BEBAN_KEUANGAN = "BEBAN_KEUANGAN"
-    BEBAN_LAIN = "BEBAN_LAIN"
-    BEBAN_PAJAK_PENGHASILAN = "BEBAN_PAJAK_PENGHASILAN"
-    BELUM_DIPETAKAN = "BELUM_DIPETAKAN"
 
 
 class ReportAccount(ReportModel):
     account_code: str
     account_name: str
-    report_group: ReportGroup
+    report_group: ReportGroupValue
     amount: ReportAmount
 
 
 class ReportSubtotal(ReportModel):
     category: AccountCategory
-    report_group: ReportGroup
+    report_group: ReportGroupValue
     amount: ReportAmount
 
 
 class ReportResponse(ReportModel):
     entity: str
+    branch: BranchSummary
     currency: Literal["IDR"] = "IDR"
     journal_count: int
     subtotals: list[ReportSubtotal]
+    mapping_incomplete: bool
+    unmapped_account_count: int
 
 
 class ProfitLossResponse(ReportResponse):
@@ -95,6 +82,7 @@ class ProfitLossResponse(ReportResponse):
     total_expenses: ReportAmount
     gross_profit: ReportAmount | None
     operating_profit: ReportAmount | None
+    profit_before_tax: ReportAmount | None
     profit: ReportAmount
 
 

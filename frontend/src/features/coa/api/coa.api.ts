@@ -8,6 +8,7 @@ import type {
   CreateAccountRequest,
   NormalBalance,
   PaginatedAccountResult,
+  ReportGroupOption,
   UpdateAccountRequest,
 } from '../types/coa.types';
 
@@ -24,6 +25,10 @@ export async function importAccounts(file: File): Promise<AccountImportResult> {
 }
 
 interface AccountApiResponse {
+  accountId: number;
+  branchId: number;
+  branch: Account['branch'];
+  report_group: string | null;
   kode_akun: string;
   nama_akun: string;
   kategori_akun: AccountGroup;
@@ -42,6 +47,7 @@ interface AccountPageApiResponse {
 }
 
 interface AccountApiRequest {
+  report_group: string;
   kode_akun: string;
   nama_akun: string;
   kategori_akun: AccountGroup;
@@ -52,6 +58,10 @@ interface AccountApiRequest {
 
 function fromApiAccount(account: AccountApiResponse): Account {
   return {
+    accountId: account.accountId,
+    branchId: account.branchId,
+    branch: account.branch,
+    reportGroup: account.report_group,
     code: account.kode_akun,
     name: account.nama_akun,
     group: account.kategori_akun,
@@ -65,6 +75,7 @@ function fromApiAccount(account: AccountApiResponse): Account {
 
 function toApiAccount(payload: CreateAccountRequest): AccountApiRequest {
   return {
+    report_group: payload.reportGroup,
     kode_akun: payload.code.trim(),
     nama_akun: payload.name.trim(),
     kategori_akun: payload.group,
@@ -76,6 +87,8 @@ function toApiAccount(payload: CreateAccountRequest): AccountApiRequest {
 
 function toAccountParams(query: AccountListQuery) {
   return {
+    branchId: query.branchId,
+    report_group: query.reportGroup || undefined,
     search: query.search.trim() || undefined,
     kategori_akun: query.group || undefined,
     status: query.status || undefined,
@@ -112,9 +125,18 @@ export async function updateAccount(
 ): Promise<Account> {
   const response = await publicApi.put<AccountApiResponse>(
     `${COA_ENDPOINT}/${encodeURIComponent(accountCode)}`,
-    toApiAccount(payload),
+    { ...toApiAccount(payload), confirmReportGroupChange: payload.confirmReportGroupChange },
   );
   return fromApiAccount(response.data);
+}
+
+export async function getAccount(code: string, branchId?: number, signal?: AbortSignal): Promise<Account> {
+  const { data } = await publicApi.get<AccountApiResponse>(`${COA_ENDPOINT}/${encodeURIComponent(code)}`, { params: { branchId }, signal });
+  return fromApiAccount(data);
+}
+
+export async function getReportGroups(signal?: AbortSignal) {
+  return (await publicApi.get<ReportGroupOption[]>(`${COA_ENDPOINT}/report-groups`, { signal })).data;
 }
 
 export async function deleteAccount(accountCode: string): Promise<void> {

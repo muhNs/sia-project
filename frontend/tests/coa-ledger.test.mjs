@@ -46,6 +46,7 @@ function setup(respond) {
     '@/shared/config': { USE_MOCK_API: false },
     '@/shared/mock/store': { readStore: () => { throw new Error('Live export must call the backend'); } },
     '../ledger.validation': validation,
+    '@/shared/api/accounts': {},
   });
   return { calls, http, coa, importer, ledger };
 }
@@ -145,9 +146,9 @@ test('ledger export sends only applied account/period, preserves all entries and
   assert.deepEqual(await ledger.getLedgerExport(filters), raw);
   assert.equal(calls[0].url, '/ledger/export');
   assert.equal(calls[0].withCredentials, true);
-  assert.deepEqual(calls[0].params, { account_code: '0011', date_from: '2026-11-01', date_to: '2026-11-30' });
-  await ledger.getLedgerExport({ ...filters, accountCode: '0022', dateFrom: '2026-12-01', dateTo: '2026-12-31', page: 99 });
-  assert.deepEqual(calls[1].params, { account_code: '0022', date_from: '2026-12-01', date_to: '2026-12-31' });
+  assert.deepEqual(calls[0].params, { branchId: undefined, accountCode: '0011', dateFrom: '2026-11-01', dateTo: '2026-11-30' });
+  await ledger.getLedgerExport({ ...filters, branchId: 2, accountCode: '0022', dateFrom: '2026-12-01', dateTo: '2026-12-31', page: 99 });
+  assert.deepEqual(calls[1].params, { branchId: 2, accountCode: '0022', dateFrom: '2026-12-01', dateTo: '2026-12-31' });
 });
 
 test('ledger CSV preserves ordering, UTF-8 BOM, quotes, multiline text, decimal precision and balance side', () => {
@@ -155,10 +156,11 @@ test('ledger CSV preserves ordering, UTF-8 BOM, quotes, multiline text, decimal 
   const output = ledgerExport.ledgerToCsv(fixture);
   assert.equal(output[0], '\uFEFF');
   const rows = parseCsv(output.slice(1));
-  assert.deepEqual(rows[0], ['Kode Akun', 'Nama Akun', 'Tanggal', 'Kode Jurnal', 'Deskripsi', 'Debit', 'Kredit', 'Saldo Berjalan', 'Posisi Saldo']);
-  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[0], ['Periode', '2026-11-01', '2026-11-30']);
+  assert.deepEqual(rows[6], ['Kode Akun', 'Nama Akun', 'Tanggal', 'Kode Jurnal', 'Deskripsi', 'Debit', 'Kredit', 'Saldo Berjalan', 'Posisi Saldo']);
+  assert.equal(rows.length, 10);
   for (const [index, entry] of fixture.entries.entries()) {
-    const row = rows[index + 1];
+    const row = rows[index + 7];
     assert.equal(row[0], "'0011");
     assert.equal(row[1], fixture.account.name);
     assert.equal(row[2], entry.transactionDate);
@@ -184,25 +186,25 @@ test('text cells neutralize spreadsheet formulas and control/whitespace prefixes
 test('shared CSV extraction retains Journal export columns, decimal formatting and escaping', () => {
   const journalApi = loadTypeScript('src/features/journals/api/journal.api.ts', {
     '@/lib/http': {}, '@/shared/csv': csv, '@/shared/config': { USE_MOCK_API: false },
-    '@/shared/mock/store': {}, '@/features/auth/api/auth.api': {}, '../journal.validation': {},
+    '@/shared/mock/store': {}, '@/features/auth/api/auth.api': {}, '../journal.validation': {}, '@/shared/api/accounts': {},
     '@/shared/money': loadTypeScript('src/shared/money.ts'),
   });
   const output = journalApi.journalsToCsv([{
     transactionDate: '2026-11-01', transactionCode: 'JRN-1', description: 'Penerimaan "kas", Jakarta',
     type: 'GENERAL', status: 'POSTED', source: 'MANUAL',
-    lines: [{ accountCode: '1101', accountName: '=nama', debit: 200.25, credit: 0 }],
+    lines: [{ accountCode: '1101', accountName: '=nama', debit: '9007199254740993.25', credit: 0 }],
   }]);
   assert.equal(output[0], '\uFEFF');
   const rows = parseCsv(output.slice(1));
   assert.deepEqual(rows[0], ['Tanggal', 'Kode Transaksi', 'Deskripsi', 'Jenis', 'Status', 'Sumber', 'Kode Akun', 'Nama Akun', 'Debit', 'Kredit']);
-  assert.deepEqual(rows[1], ['2026-11-01', 'JRN-1', 'Penerimaan "kas", Jakarta', 'GENERAL', 'POSTED', 'MANUAL', '1101', "'=nama", '200.25', '0.00']);
+  assert.deepEqual(rows[1], ['2026-11-01', "'JRN-1", 'Penerimaan "kas", Jakarta', 'GENERAL', 'POSTED', 'MANUAL', "'1101", "'=nama", '9007199254740993.25', '0.00']);
 });
 
-test('empty export remains valid JSON/header-only CSV and backend failures propagate', async () => {
+test('empty export retains the CSV summary and backend failures propagate', async () => {
   const fixture = ledgerFixture(0);
   const { ledger } = setup(() => ({ data: fixture }));
   assert.equal((await ledger.getLedgerExport(filters)).entries.length, 0);
-  assert.equal(parseCsv(ledgerExport.ledgerToCsv(fixture).slice(1)).length, 1);
+  assert.equal(parseCsv(ledgerExport.ledgerToCsv(fixture).slice(1)).length, 7);
   const { ledger: denied } = setup(() => ({ status: 404, data: { detail: 'Akun tidak ditemukan.' } }));
   await assert.rejects(denied.getLedgerExport(filters), /Akun tidak ditemukan/);
 });
@@ -223,7 +225,7 @@ test('mock ledger export also returns every entry without repeating opening bala
     lines: [{ id, accountId: 1, debitMinor: 100, creditMinor: 0 }],
   });
   const ledger = loadTypeScript('src/features/ledger/api/ledger.api.ts', {
-    '@/lib/http': {}, '@/shared/config': { USE_MOCK_API: true }, '../ledger.validation': validation,
+    '@/lib/http': {}, '@/shared/config': { USE_MOCK_API: true }, '../ledger.validation': validation, '@/shared/api/accounts': {},
     '@/shared/mock/store': { readStore: () => ({ accounts: [account], journals: [journal(1, filters.dateFrom, 'OPENING'), journal(2, filters.dateFrom), journal(3, filters.dateTo)] }) },
   });
   const page = await ledger.getLedger({ ...filters, page: 2, pageSize: 1 });

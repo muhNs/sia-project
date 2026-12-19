@@ -1,3 +1,5 @@
+import { isAxiosError } from 'axios';
+import { USE_MOCK_API } from '@/shared/config';
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -7,10 +9,9 @@ import { errorMessage } from "../../../shared/api/http";
 
 export function LoginPage() {
   const { signIn } = useAuth();
-  const [email, setEmail] = useState("admin@example.com");
-  const [password, setPassword] = useState("script-demo-123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
@@ -32,7 +33,8 @@ export function LoginPage() {
       await signIn(email, password);
       navigate(target, { replace: true });
     } catch (submitError) {
-      setError(errorMessage(submitError));
+      setError(isAxiosError(submitError) && [401, 403].includes(submitError.response?.status ?? 0)
+        ? 'Email atau password tidak dapat digunakan untuk masuk.' : errorMessage(submitError));
     } finally {
       setBusy(false);
     }
@@ -138,15 +140,7 @@ export function LoginPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 text-sm sm:text-base">
-              <label className="inline-flex min-h-11 cursor-pointer items-center gap-3 text-[#514c60]">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(event) => setRememberMe(event.target.checked)}
-                  className="size-5 rounded border-[#aaa7b2] accent-[#1767e8]"
-                />
-                Ingat saya
-              </label>
+              {USE_MOCK_API && <span className="font-medium text-amber-800">Mode simulasi</span>}
               <button
                 type="button"
                 onClick={() =>
@@ -174,7 +168,7 @@ export function LoginPage() {
               disabled={busy}
               className="min-h-12 w-full rounded-full bg-[#095de6] px-6 text-base font-bold text-white shadow-[0_8px_18px_rgba(9,93,230,.2)] transition hover:bg-[#0753ce] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1767e8] disabled:cursor-wait disabled:opacity-60 sm:min-h-14"
             >
-              {busy ? "Memproses..." : "Login"}
+              {busy ? "Memproses..." : "Masuk"}
             </button>
           </form>
           </div>

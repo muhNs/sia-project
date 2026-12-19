@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { compactAmount, formatCurrency, linePath, monthLabel, widgetMessage } from '../dashboardPresentation'
+import { canPlotAmount, compactAmount, formatCurrency, linePath, monthLabel, widgetMessage } from '../dashboardPresentation'
 import type { CashFlow, CashFlowPoint } from '../types/dashboard.types'
 import { DashboardCard, WidgetNotice } from './DashboardCard'
 
@@ -90,7 +90,8 @@ function CashFlowPlot({ points, scale }: { points: CashFlowPoint[]; scale: Retur
 }
 
 export function CashFlowChart({ data }: { data: CashFlow }) {
-  const scale = chartScale(data.points)
+  const canPlot = data.points.every((point) => cashSeries.every(({ key }) => canPlotAmount(point[key])))
+  const scale = chartScale(canPlot ? data.points : [])
   const hasGaps = data.points.some(point => point.status !== 'AVAILABLE')
   return (
     <DashboardCard
@@ -115,17 +116,19 @@ export function CashFlowChart({ data }: { data: CashFlow }) {
         </ul>
       )}
     >
-      {scale.hasValues ? (
+      {scale.hasValues || !canPlot ? (
         <>
-          <CashFlowPlot points={data.points} scale={scale} />
+          {canPlot && <CashFlowPlot points={data.points} scale={scale} />}
           {hasGaps && (
             <WidgetNotice inline>{widgetMessage(data, 'Sebagian bulan pada grafik memiliki cakupan data terbatas.')}</WidgetNotice>
           )}
-          <table className="sr-only">
+          <div className={canPlot && !data.points.some((point) => point.openingImpact && !/^0(?:\.0+)?$/.test(point.openingImpact)) ? 'sr-only' : 'overflow-x-auto'}>
+          <table className="w-full text-xs [&_td]:whitespace-nowrap [&_td]:p-2 [&_td]:text-right [&_th]:p-2">
             <caption>Data Arus Kas 12 Bulan dalam rupiah</caption>
             <thead>
               <tr>
                 <th scope="col">Bulan</th>
+                <th scope="col">Dampak Saldo Awal</th>
                 {cashSeries.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}
               </tr>
             </thead>
@@ -133,13 +136,14 @@ export function CashFlowChart({ data }: { data: CashFlow }) {
               {data.points.map(point => (
                 <tr key={point.period}>
                   <th scope="row">{monthLabel(point.period)}</th>
+                  <td>{formatCurrency(point.openingImpact)}</td>
                   {cashSeries.map(({ key }) => (
                     <td key={key}>{point[key] === null ? widgetMessage(point) : formatCurrency(point[key])}</td>
                   ))}
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </>
       ) : <WidgetNotice>{widgetMessage(data, 'Belum ada data arus kas.')}</WidgetNotice>}
     </DashboardCard>

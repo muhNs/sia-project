@@ -1,6 +1,6 @@
 import unittest
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -26,7 +26,9 @@ class SeedAdminTests(unittest.TestCase):
                     email VARCHAR(150) NOT NULL UNIQUE,
                     password_hash VARCHAR(255) NOT NULL,
                     role VARCHAR(20) NOT NULL,
+                    branch_id INTEGER,
                     status BOOLEAN NOT NULL,
+                    admin_marker INTEGER GENERATED ALWAYS AS (CASE WHEN role = 'ADMIN' THEN 1 END) STORED,
                     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -42,7 +44,7 @@ class SeedAdminTests(unittest.TestCase):
                 db,
                 name=" Administrator ",
                 email=" ADMIN@EXAMPLE.COM ",
-                password="Admin123!",
+                password="Admin test passphrase 72",
             )
             original_hash = first.user.password_hash
             second = seed_admin(
@@ -58,7 +60,7 @@ class SeedAdminTests(unittest.TestCase):
         self.assertEqual(first.user.nama, "Administrator")
         self.assertEqual(first.user.role, UserRole.ADMIN)
         self.assertTrue(first.user.status)
-        self.assertTrue(verify_password("Admin123!", original_hash))
+        self.assertTrue(verify_password("Admin test passphrase 72", original_hash))
         self.assertEqual(second.user.password_hash, original_hash)
 
     def test_seed_rejects_existing_non_admin_email(self) -> None:
@@ -81,6 +83,42 @@ class SeedAdminTests(unittest.TestCase):
                     email="admin@example.com",
                     password="Admin123!",
                 )
+
+    def test_new_admin_requires_explicit_strong_password(self) -> None:
+        with Session(self.engine) as db:
+            for password in ("", " " * 20, "passwordpassword"):
+                with self.subTest(password=password), self.assertRaises(ValueError):
+                    seed_admin(db, name="Administrator", email="admin@example.com", password=password)
+            self.assertEqual(db.scalar(select(func.count()).select_from(User)), 0)
+
+    def test_seed_rejects_different_admin_email(self) -> None:
+        with Session(self.engine, expire_on_commit=False) as db:
+            first = seed_admin(
+                db, name="Administrator", email="admin@example.com", password="Admin test passphrase 72"
+            )
+            with self.assertRaisesRegex(SeedAdminConflictError, "email yang berbeda"):
+                seed_admin(
+                    db, name="Administrator", email="other@example.com", password="Another test passphrase"
+                )
+            self.assertEqual(db.scalars(select(User)).all(), [first.user])
+
+    def test_seed_reports_invalid_existing_admin_state(self) -> None:
+        with Session(self.engine) as db:
+            db.add(User(
+                nama="Existing Admin", email="admin@example.com",
+                password_hash="existing-hash", role=UserRole.ADMIN, status=False,
+            ))
+            db.commit()
+            with self.assertRaisesRegex(SeedAdminConflictError, "nonaktif"):
+                seed_admin(db, name="Administrator", email="admin@example.com", password="")
+            db.add(User(
+                nama="Another Admin", email="other@example.com",
+                password_hash="existing-hash", role=UserRole.ADMIN, status=True,
+            ))
+            db.commit()
+            with self.assertRaisesRegex(SeedAdminConflictError, "lebih dari satu"):
+                seed_admin(db, name="Administrator", email="admin@example.com", password="")
+            self.assertEqual(db.scalar(select(func.count()).select_from(User)), 2)
 
 
 if __name__ == "__main__":

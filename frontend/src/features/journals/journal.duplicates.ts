@@ -1,4 +1,4 @@
-import { toMinor } from '../../shared/money';
+import { decimalToMinor, minorToDecimal } from '../../shared/money';
 import type { DraftJournalInput } from './types/journal.types';
 
 function draftJournalFingerprint(transaction: DraftJournalInput): string | null {
@@ -7,17 +7,17 @@ function draftJournalFingerprint(transaction: DraftJournalInput): string | null 
   try {
     const lines = transaction.lines.map((line) => ({
       accountCode: line.accountCode.trim().toUpperCase(),
-      debit: toMinor(line.debit === '' ? 0 : line.debit),
-      credit: toMinor(line.credit === '' ? 0 : line.credit),
+      debit: minorToDecimal(decimalToMinor(line.debit || 0)),
+      credit: minorToDecimal(decimalToMinor(line.credit || 0)),
     }));
 
     if (lines.length === 0 || lines.some((line) => !line.accountCode)) return null;
-    if (!lines.some((line) => line.debit > 0 || line.credit > 0)) return null;
+    if (!lines.some((line) => line.debit !== '0.00' || line.credit !== '0.00')) return null;
 
     lines.sort((left, right) =>
       left.accountCode.localeCompare(right.accountCode)
-      || left.debit - right.debit
-      || left.credit - right.credit,
+      || left.debit.localeCompare(right.debit)
+      || left.credit.localeCompare(right.credit),
     );
 
     return JSON.stringify({

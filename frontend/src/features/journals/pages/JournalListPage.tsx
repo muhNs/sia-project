@@ -1,12 +1,15 @@
 import { CheckCircle2, FileDown, Plus, RefreshCw, X } from 'lucide-react';
-import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/features/auth/authContext';
 import { downloadCsv } from '@/shared/csv';
-import { postOpeningBalance } from '@/features/opening-balances/api/openingBalance.api';
+import { useBranchScope } from '@/features/branches/hooks/useBranchScope';
+import { useApiRead } from '@/shared/api/useApiRead';
+import { Modal } from '@/components/ui/Modal';
 import {
   deleteJournal,
   exportJournalCsv,
+  getJournal,
   postJournal,
   updateJournal,
 } from '../api/journal.api';
@@ -40,26 +43,30 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 function canManageJournal(user: User | null, journal: Journal) {
-  if (!user) return false;
-  if (journal.type === 'OPENING') return user.role === 'ACCOUNTANT';
-  return user.role === 'ADMIN' || journal.createdBy === user.id;
+  return user?.role === 'ACCOUNTANT' && journal.status === 'DRAFT' && journal.type === 'GENERAL' && journal.createdBy === user.id;
 }
 
 function manageDeniedReason(user: User | null, journal: Journal) {
   if (journal.type === 'OPENING') {
     return 'Saldo awal dikelola oleh Accountant melalui halaman Saldo Awal.';
   }
-  if (!user) return 'Sesi pengguna tidak tersedia.';
-  return 'Hanya pemilik jurnal atau Admin yang dapat mengelola draft ini.';
+  if (!user || user.role === 'ADMIN') return 'Akses baca';
+  return 'Draft milik akuntan lain.';
 }
 
 export function JournalListPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
-  const [query, setQuery] = useState(initialQuery);
+  const { branchId } = useBranchScope();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedId = Number(searchParams.get('journalId'));
+  const accountFilterEnabled = user?.role === 'ACCOUNTANT' || !!branchId;
+  const [query, setQuery] = useState<JournalListQuery>(() => ({ ...initialQuery, branchId }));
   const journals = useJournals(query);
-  const accountOptions = useJournalAccountOptions();
+  const accountOptions = useJournalAccountOptions(branchId, accountFilterEnabled, true);
+  const exportRequest = useRef<AbortController>(null);
+  useEffect(() => () => exportRequest.current?.abort(), []);
   const [dialog, setDialog] = useState<JournalDialog>(null);
   const [notice, setNotice] = useState(() =>
     typeof location.state?.journalNotice === 'string' ? location.state.journalNotice : '',
@@ -75,12 +82,15 @@ export function JournalListPage() {
     setExporting(true);
     setActionError('');
     try {
-      const csv = await exportJournalCsv(query);
+      const controller = new AbortController();
+      exportRequest.current = controller;
+      const csv = await exportJournalCsv(query, controller.signal);
+      if (controller.signal.aborted) return;
       const period = query.dateFrom || query.dateTo
         ? `${query.dateFrom || 'awal'}_${query.dateTo || 'akhir'}`
         : 'semua-periode';
       downloadCsv(csv, `jurnal-umum_${period}.csv`);
-      setNotice(`${journals.total} jurnal diekspor sesuai filter yang dipilih.`);
+      setNotice('Ekspor jurnal selesai sesuai filter yang dipilih.');
     } catch (error) {
       setActionError(errorMessage(error, 'Gagal mengekspor jurnal.'));
     } finally {
@@ -100,11 +110,7 @@ export function JournalListPage() {
     setActionError('');
     try {
       if (action === 'post') {
-        if (selected.type === 'OPENING') {
-          await postOpeningBalance(selected.id);
-        } else {
-          await postJournal(selected.id);
-        }
+        await postJournal(selected.id);
         setNotice(`Jurnal ${selected.transactionCode} berhasil diposting.`);
       } else {
         await deleteJournal(selected.id);
@@ -180,13 +186,13 @@ export function JournalListPage() {
           >
             <FileDown size={16} /> {exporting ? 'Mengekspor…' : 'Export CSV'}
           </button>
-          <button
+          {user?.role === 'ACCOUNTANT' && <button
             type="button"
             onClick={() => navigate('/journals/create')}
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-[#4058ed] bg-[linear-gradient(#536cff,#3652ee)] px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm hover:brightness-95 sm:flex-none"
           >
             <Plus size={16} /> Tambah Jurnal
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -215,12 +221,14 @@ export function JournalListPage() {
         </div>
       )}
 
-      <JournalFilters value={query} accounts={accountOptions.accounts} onChange={setQuery} />
+      {user?.role === 'ACCOUNTANT' && location.state?.cashMappingMissing === true && <p className="mb-3 text-sm text-amber-800">Klasifikasi nomor jurnal belum memakai mapping kas/bank. <Link to="/branches" className="underline">Buka Cabang Saya</Link></p>}
+      <JournalFilters value={query} accounts={accountOptions.accounts} accountFilterEnabled={accountFilterEnabled} onChange={setQuery} />
       {invalidPeriod && <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2.5 text-xs text-red-700">Tanggal mulai tidak boleh melebihi tanggal akhir. Sesuaikan periode untuk menampilkan jurnal.</p>}
       {journals.loading && <p role="status" className="mb-3 rounded-lg bg-blue-50 px-3 py-2.5 text-xs text-blue-700">Memuat jurnal dari backend…</p>}
 
       <JournalTable
         journals={journals.items}
+        showBranch={user?.role === 'ADMIN' && !branchId}
         onView={journal => openDialog({ kind: 'detail', id: journal.id })}
         onEdit={editJournal}
         onPost={journal => openDialog({ kind: 'post', id: journal.id })}
@@ -240,6 +248,11 @@ export function JournalListPage() {
         <button type="button" disabled={journals.loading} onClick={() => void journals.refetch()} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#64708b] hover:text-[#304cff] disabled:opacity-50"><RefreshCw size={13} /> Muat ulang</button>
       </div>
 
+      {!dialog && Number.isSafeInteger(linkedId) && linkedId > 0 && <LinkedJournal id={linkedId} branchId={branchId} onClose={() => setSearchParams(current => {
+        const params = new URLSearchParams(current);
+        params.delete('journalId');
+        return params;
+      }, { replace: true })} />}
       {selected && dialog?.kind === 'detail' && (
         <JournalDetailDialog
           journal={selected}
@@ -274,4 +287,14 @@ export function JournalListPage() {
       )}
     </section>
   );
+}
+
+function LinkedJournal({ id, branchId, onClose }: { id: number; branchId?: number; onClose: () => void }) {
+  const load = useCallback((signal: AbortSignal) => getJournal(id, signal, branchId), [id, branchId]);
+  const { data, error, loading, reload } = useApiRead(load);
+  if (data) return <JournalDetailDialog journal={data} onClose={onClose} canManage={false} manageDeniedReason="Detail jurnal tersimpan." onEdit={onClose} onPost={onClose} />;
+  return <Modal open title="Detail Jurnal" onClose={onClose} maxWidthClass="sm:max-w-lg">
+    {loading && <p role="status">Memuat jurnal…</p>}
+    {error && <p role="alert" className="text-rose-700">{error} <button onClick={reload} className="underline">Coba lagi</button></p>}
+  </Modal>;
 }

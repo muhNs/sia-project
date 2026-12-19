@@ -16,3 +16,4 @@ router = APIRouter(
 )
 router.add_api_route("", controller.get_dashboard, methods=["GET"], response_model=DashboardResponse)
 router.add_api_route("/filters", controller.get_filters, methods=["GET"], response_model=DashboardFiltersResponse)
+router.add_api_route("/branches-summary", controller.get_branches_summary, methods=["GET"])

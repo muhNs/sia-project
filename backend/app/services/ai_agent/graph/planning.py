@@ -35,7 +35,7 @@ def make_proposal(item: dict, plan: JournalPlan) -> JournalDraftPayload:
                       "credit": format(amount if line.side == "CREDIT" else Decimal(0), ".2f")})
     debit = sum((Decimal(line["debit"]) for line in lines), Decimal(0))
     credit = sum((Decimal(line["credit"]) for line in lines), Decimal(0))
-    if debit != credit:
-        raise ValueError("Total debit dan kredit tidak seimbang.")
+    if debit != credit or debit != total:
+        raise ValueError("Total debit dan kredit harus seimbang dan sesuai nominal transaksi.")
     return JournalDraftPayload(transaction_date=facts.transaction_date,
                                description=item["description"], lines=lines)

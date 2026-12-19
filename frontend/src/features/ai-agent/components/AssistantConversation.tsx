@@ -40,6 +40,7 @@ interface AssistantConversationProps {
   closed?: boolean;
   value: string;
   status: AgentThreadStatus;
+  progressMessage?: string;
   accountsReady: boolean;
   hasTransactions: boolean;
   onValueChange: (value: string) => void;
@@ -57,6 +58,7 @@ export function AssistantConversation({
   closed = false,
   value,
   status,
+  progressMessage,
   accountsReady,
   hasTransactions,
   onValueChange,
@@ -70,7 +72,8 @@ export function AssistantConversation({
   const listRef = useRef<HTMLOListElement>(null);
   const busy = status === 'PROCESSING' || status === 'SAVING' || status === 'EDITING';
   const displayedMessages = messages.length ? messages : [WELCOME_MESSAGE];
-  const composerAvailable = !closed && (!hasTransactions || Boolean(clarification) || Boolean(domainQuestion));
+  const composerAvailable = !closed;
+  const progressLabel = progressMessage || 'Menyiapkan usulan jurnal · Mencocokkan akun CoA';
 
   useEffect(() => {
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -79,13 +82,13 @@ export function AssistantConversation({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!busy) onSubmit();
+    if (!busy && accountsReady && value.trim()) onSubmit();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!busy) onSubmit();
+    if (!busy && accountsReady && value.trim()) onSubmit();
   }
 
   return (
@@ -126,8 +129,8 @@ export function AssistantConversation({
 
         {busy && (
           <li className="flex items-center gap-3 text-sm text-slate-600">
-            <progress className="ai-loading-spinner" aria-label={status === 'SAVING' ? 'Menyimpan draf jurnal' : 'Menyiapkan usulan jurnal'} />
-            <span>{status === 'SAVING' ? 'Menyimpan draf jurnal…' : 'Menyiapkan usulan jurnal · Mencocokkan akun CoA'}</span>
+            <progress className="ai-loading-spinner" aria-label={progressLabel} />
+            <span>{progressLabel}</span>
           </li>
         )}
 
@@ -173,7 +176,7 @@ export function AssistantConversation({
         {composerAvailable ? (
           <form onSubmit={submit} aria-labelledby={headingId}>
             <label htmlFor={inputId} className="text-sm font-semibold text-slate-800">
-              {clarification || domainQuestion ? 'Jawab klarifikasi' : 'Deskripsi transaksi'}
+              {clarification || domainQuestion ? 'Jawab klarifikasi' : hasTransactions ? 'Revisi usulan' : 'Deskripsi transaksi'}
             </label>
             <p id={`${inputId}-hint`} className="mt-1 text-xs leading-5 text-slate-500">
               {domainQuestion ? 'Jelaskan kaitannya dengan transaksi akuntansi.' : clarification
@@ -188,7 +191,7 @@ export function AssistantConversation({
                 onChange={(event) => onValueChange(event.target.value)}
                 onKeyDown={handleKeyDown}
                 aria-describedby={`${inputId}-hint`}
-                placeholder={clarification ? 'Contoh: transfer bank' : 'Contoh: Bayar internet kantor Rp750.000 via Bank BCA'}
+                placeholder={clarification || hasTransactions ? 'Contoh: Ganti pembayaran ke Bank BCA' : 'Contoh: Bayar internet kantor Rp750.000 via Bank BCA'}
                 rows={clarification ? 2 : 4}
                 maxLength={20000}
                 disabled={busy}

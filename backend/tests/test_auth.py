@@ -10,6 +10,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from tests.branch_fixtures import create_sqlite_schema
+
 from app.core.config import get_settings
 from app.core.security import encode_token, hash_password, hash_refresh_token, utc_timestamp
 from app.database.models.auth_session import AuthSession
@@ -117,35 +119,7 @@ class AuthApiTests(unittest.IsolatedAsyncioTestCase):
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-        with cls.engine.begin() as connection:
-            connection.exec_driver_sql(
-                """
-                CREATE TABLE users (
-                    id INTEGER PRIMARY KEY,
-                    nama VARCHAR(100) NOT NULL,
-                    email VARCHAR(150) NOT NULL UNIQUE,
-                    password_hash VARCHAR(255) NOT NULL,
-                    role VARCHAR(20) NOT NULL,
-                    status BOOLEAN NOT NULL,
-                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            connection.exec_driver_sql(
-                """
-                CREATE TABLE auth_sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    session_id VARCHAR(64) NOT NULL UNIQUE,
-                    refresh_token_hash VARCHAR(255) NOT NULL,
-                    expires_at DATETIME NOT NULL,
-                    revoked_at DATETIME,
-                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY(user_id) REFERENCES users(id)
-                )
-                """
-            )
+        create_sqlite_schema(cls.engine)
 
         def isolated_db():
             with Session(
@@ -180,7 +154,7 @@ class AuthApiTests(unittest.IsolatedAsyncioTestCase):
                 nama="Inactive User",
                 email="inactive@example.com",
                 password_hash=hash_password("Correct-password-1"),
-                role=UserRole.ACCOUNTANT,
+                role=UserRole.ACCOUNTANT, branch_id=1,
                 status=False,
             )
             db.add_all([self.admin, self.inactive])

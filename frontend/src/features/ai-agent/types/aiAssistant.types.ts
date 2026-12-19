@@ -16,7 +16,8 @@ export type AgentTransactionStatus =
   | 'NEEDS_CLARIFICATION'
   | 'READY_FOR_REVIEW'
   | 'NEEDS_CORRECTION'
-  | 'DRAFT_SAVED';
+  | 'DRAFT_SAVED'
+  | 'CANCELLED';
 
 export type AssistantRole = 'assistant' | 'user';
 
@@ -53,6 +54,7 @@ export interface AgentTransaction {
   totalDebit: string | null;
   totalCredit: string | null;
   validationErrors: string[];
+  referenceIds?: string[];
   clarification?: AgentClarification;
   sourceStatus?: string;
   candidates?: Record<string, Array<{ code: string; name: string; category: string }>>;
@@ -65,6 +67,18 @@ export interface SavedAgentJournal {
   journalCode: string;
 }
 
+export interface AgentTransactionSummary {
+  total: number;
+  active: number;
+  cancelled: number;
+  valid: number;
+  needsClarification: number;
+  needsCorrection: number;
+  totalDebit: string;
+  totalCredit: string;
+  ready: boolean;
+}
+
 export interface AgentThreadSnapshot {
   threadId: string;
   title: string;
@@ -73,6 +87,8 @@ export interface AgentThreadSnapshot {
   proposalVersion: number;
   messages: AssistantMessage[];
   transactions: AgentTransaction[];
+  transactionSummary: AgentTransactionSummary;
+  affectedTransactionIds: string[];
   canApprove: boolean;
   savedJournals: SavedAgentJournal[];
   progressMessage?: string;
@@ -145,11 +161,18 @@ export interface CancelAgentThreadAction {
   proposalVersion: number;
 }
 
+export interface AgentTransactionSelectionAction {
+  action: 'cancel_transaction' | 'restore_transaction';
+  proposalVersion: number;
+  transactionIds: string[];
+}
+
 export type AgentThreadAction =
   | ClarifyAgentThreadAction
   | EditAgentThreadAction
   | ApproveAgentThreadAction
-  | CancelAgentThreadAction;
+  | CancelAgentThreadAction
+  | AgentTransactionSelectionAction;
 
 export interface AgentEditorDraft {
   key: string;

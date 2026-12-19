@@ -3,23 +3,47 @@
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import hash_password
+from app.core.security import hash_password, validate_new_password
 from app.database.models.enums import UserRole
 from app.database.models.user import User
 from app.database.session import get_engine
 
 
 class SeedAdminConflictError(RuntimeError):
-    """Email seed sudah digunakan oleh pengguna non-admin."""
+    """State akun yang ada tidak cocok dengan konfigurasi bootstrap."""
 
 
 @dataclass(frozen=True)
 class SeedAdminResult:
     user: User
     created: bool
+
+
+def _existing_admin(db: Session, email: str) -> User | None:
+    admins = db.scalars(
+        select(User).where(User.role == UserRole.ADMIN).limit(2)
+        .execution_options(populate_existing=True)
+    ).all()
+    if len(admins) > 1:
+        raise SeedAdminConflictError(
+            "Ditemukan lebih dari satu ADMIN. Pemilik sistem harus menyelesaikan konflik akun."
+        )
+    if admins:
+        admin = admins[0]
+        if not admin.status:
+            raise SeedAdminConflictError(
+                "ADMIN yang tersedia nonaktif. Pemilik sistem harus memulihkan akun."
+            )
+        if admin.email.lower() != email:
+            raise SeedAdminConflictError("ADMIN sudah tersedia dengan email yang berbeda.")
+        return admin
+    if db.scalar(select(User.id).where(func.lower(User.email) == email).limit(1)) is not None:
+        raise SeedAdminConflictError("Email seed sudah digunakan oleh pengguna yang bukan ADMIN.")
+    return None
 
 
 def seed_admin(
@@ -30,26 +54,17 @@ def seed_admin(
     password: str,
 ) -> SeedAdminResult:
     """Buat admin jika belum ada tanpa mengubah akun yang sudah tersedia."""
-    normalized_name = name.strip()
     normalized_email = email.strip().lower()
-
-    if not normalized_name:
-        raise ValueError("Nama admin tidak boleh kosong.")
     if not normalized_email:
         raise ValueError("Email admin tidak boleh kosong.")
-    if not 8 <= len(password) <= 128:
-        raise ValueError("Password admin harus sepanjang 8-128 karakter.")
+    existing = _existing_admin(db, normalized_email)
+    if existing is not None:
+        return SeedAdminResult(user=existing, created=False)
 
-    existing_user = db.scalar(
-        select(User).where(func.lower(User.email) == normalized_email)
-    )
-    if existing_user is not None:
-        if existing_user.role != UserRole.ADMIN:
-            raise SeedAdminConflictError(
-                "Email seed sudah digunakan oleh pengguna yang bukan ADMIN."
-            )
-        return SeedAdminResult(user=existing_user, created=False)
-
+    normalized_name = name.strip()
+    if not normalized_name:
+        raise ValueError("Nama admin tidak boleh kosong.")
+    validate_new_password(password)
     admin = User(
         nama=normalized_name,
         email=normalized_email,
@@ -61,6 +76,13 @@ def seed_admin(
     try:
         db.add(admin)
         db.commit()
+    except IntegrityError:
+        # A concurrent seed (or accountant creation) may own the unique value now.
+        db.rollback()
+        existing = _existing_admin(db, normalized_email)
+        if existing is not None:
+            return SeedAdminResult(user=existing, created=False)
+        raise
     except Exception:
         db.rollback()
         raise
@@ -78,7 +100,7 @@ def main() -> int:
                 email=str(settings.seed_admin_email),
                 password=settings.seed_admin_password.get_secret_value(),
             )
-        except SeedAdminConflictError as exc:
+        except (SeedAdminConflictError, ValueError) as exc:
             print(f"Seed admin gagal: {exc}")
             return 1
 

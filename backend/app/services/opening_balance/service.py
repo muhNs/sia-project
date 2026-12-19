@@ -7,10 +7,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import get_settings
 from app.database.models.account import Account
+from app.database.models.branch import Branch
 from app.database.models.enums import (
     AccountCategory,
     AccountStatus,
@@ -21,6 +22,7 @@ from app.database.models.enums import (
 )
 from app.database.models.journal import Journal, JournalDetail
 from app.database.models.user import User
+from app.middleware.branch_scope import lock_accountant_branch
 from app.services.opening_balance.schemas import OpeningBalancePayload
 
 
@@ -60,19 +62,21 @@ def _journal_options():
     return selectinload(Journal.details).selectinload(JournalDetail.account)
 
 
-def get_opening_balance(db: Session) -> Journal | None:
-    return db.scalar(
+def get_opening_balance(db: Session, branch: Branch, *, for_update: bool = False) -> Journal | None:
+    statement = (
         select(Journal)
-        .where(Journal.jenis_jurnal == JournalType.OPENING)
+        .where(Journal.branch_id == branch.id, Journal.jenis_jurnal == JournalType.OPENING)
         .options(_journal_options())
         .order_by(Journal.id)
         .limit(1)
     )
+    return db.scalar(statement.with_for_update() if for_update else statement)
 
 
 def get_opening_balance_by_id(
     db: Session,
     journal_id: int,
+    branch: Branch,
     *,
     for_update: bool = False,
 ) -> Journal:
@@ -80,22 +84,18 @@ def get_opening_balance_by_id(
         select(Journal)
         .where(
             Journal.id == journal_id,
+            Journal.branch_id == branch.id,
             Journal.jenis_jurnal == JournalType.OPENING,
         )
-        .options(_journal_options())
     )
     if for_update:
-        statement = statement.with_for_update()
-    journal = db.scalar(statement.execution_options(populate_existing=for_update))
+        statement = statement.options(joinedload(Journal.details).joinedload(JournalDetail.account))
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    else:
+        statement = statement.options(_journal_options())
+    journal = db.execute(statement).unique().scalar_one_or_none()
     if journal is None:
         raise OpeningBalanceNotFoundError("Saldo awal tidak ditemukan.")
-    if for_update:
-        db.scalars(
-            select(JournalDetail.id)
-            .where(JournalDetail.journal_id == journal_id)
-            .order_by(JournalDetail.line_no)
-            .with_for_update()
-        ).all()
     return journal
 
 
@@ -106,10 +106,10 @@ def ensure_opening_balance_editable(journal: Journal) -> None:
         )
 
 
-def _lock_accounts(db: Session, codes: Sequence[str]) -> dict[str, Account]:
+def _lock_accounts(db: Session, codes: Sequence[str], branch_id: int) -> dict[str, Account]:
     accounts = db.scalars(
         select(Account)
-        .where(Account.kode_akun.in_(sorted(set(codes))))
+        .where(Account.branch_id == branch_id, Account.kode_akun.in_(sorted(set(codes))))
         .order_by(Account.kode_akun)
         .with_for_update()
     ).all()
@@ -159,11 +159,13 @@ def _validate_payload(
         )
 
 
-def _next_opening_code(db: Session, creation_date: date) -> str:
+def _next_opening_code(db: Session, creation_date: date, branch_id: int) -> str:
     prefix = f"OPEN-{creation_date:%Y%m%d}-"
     used = set(
         db.scalars(
-            select(Journal.nomor_jurnal).where(Journal.nomor_jurnal.like(f"{prefix}%"))
+            select(Journal.nomor_jurnal).where(
+                Journal.branch_id == branch_id, Journal.nomor_jurnal.like(f"{prefix}%")
+            ).with_for_update(read=True)
         ).all()
     )
     for sequence in range(1, 100000):
@@ -185,12 +187,14 @@ def create_opening_balance_draft(
 ) -> Journal:
     for attempt in range(_CREATE_ATTEMPTS):
         try:
-            if get_opening_balance(db) is not None:
+            branch = lock_accountant_branch(db, actor)
+            if get_opening_balance(db, branch, for_update=True) is not None:
                 raise OpeningBalanceConflictError("Jurnal saldo awal sudah dibuat.")
-            accounts = _lock_accounts(db, [line.account_code for line in payload.lines])
+            accounts = _lock_accounts(db, [line.account_code for line in payload.lines], branch.id)
             _validate_payload(payload, accounts)
             journal = Journal(
-                nomor_jurnal=_next_opening_code(db, _business_date()),
+                branch_id=branch.id,
+                nomor_jurnal=_next_opening_code(db, _business_date(), branch.id),
                 tanggal=payload.opening_date,
                 deskripsi=payload.description,
                 jenis_jurnal=JournalType.OPENING,
@@ -204,9 +208,10 @@ def create_opening_balance_draft(
             db.add_all(
                 [
                     JournalDetail(
+                        branch_id=branch.id,
                         journal_id=journal.id,
                         line_no=index,
-                        kode_akun=line.account_code,
+                        account_id=accounts[line.account_code].id,
                         debit=Decimal(line.debit),
                         kredit=Decimal(line.credit),
                     )
@@ -214,7 +219,7 @@ def create_opening_balance_draft(
                 ]
             )
             db.commit()
-            return get_opening_balance_by_id(db, journal.id)
+            return get_opening_balance_by_id(db, journal.id, branch)
         except (OpeningBalanceConflictError, OpeningBalanceValidationError):
             db.rollback()
             raise
@@ -222,10 +227,6 @@ def create_opening_balance_draft(
             db.rollback()
             if not _is_duplicate_error(exc):
                 raise
-            if get_opening_balance(db) is not None:
-                raise OpeningBalanceConflictError(
-                    "Jurnal saldo awal sudah dibuat."
-                ) from exc
             if attempt + 1 == _CREATE_ATTEMPTS:
                 raise OpeningBalanceConflictError(
                     "Nomor jurnal saldo awal berbenturan dengan request lain."
@@ -240,33 +241,28 @@ def update_opening_balance_draft(
     db: Session,
     journal_id: int,
     payload: OpeningBalancePayload,
+    actor: User,
 ) -> Journal:
     try:
-        snapshot = get_opening_balance_by_id(db, journal_id)
-        locked_codes = sorted(
-            {detail.kode_akun for detail in snapshot.details}
-            | {line.account_code for line in payload.lines}
-        )
-        accounts = _lock_accounts(db, locked_codes)
-        journal = get_opening_balance_by_id(db, journal_id, for_update=True)
-        actual_codes = {detail.kode_akun for detail in journal.details}
-        if not actual_codes.issubset(accounts):
-            raise OpeningBalanceConflictError(
-                "Detail saldo awal berubah; muat ulang lalu ulangi request."
-            )
+        branch = lock_accountant_branch(db, actor)
+        journal = get_opening_balance_by_id(db, journal_id, branch, for_update=True)
+        accounts = _lock_accounts(db, [line.account_code for line in payload.lines], branch.id)
         ensure_opening_balance_editable(journal)
         _validate_payload(payload, accounts)
 
         journal.tanggal = payload.opening_date
         journal.deskripsi = payload.description
-        db.execute(delete(JournalDetail).where(JournalDetail.journal_id == journal.id))
+        db.execute(delete(JournalDetail).where(
+            JournalDetail.branch_id == branch.id, JournalDetail.journal_id == journal.id,
+        ))
         db.flush()
         db.add_all(
             [
                 JournalDetail(
+                    branch_id=branch.id,
                     journal_id=journal.id,
                     line_no=index,
-                    kode_akun=line.account_code,
+                    account_id=accounts[line.account_code].id,
                     debit=Decimal(line.debit),
                     kredit=Decimal(line.credit),
                 )
@@ -284,7 +280,7 @@ def update_opening_balance_draft(
     except Exception:
         db.rollback()
         raise
-    return get_opening_balance_by_id(db, journal_id)
+    return get_opening_balance_by_id(db, journal_id, branch)
 
 
 def _payload_from_journal(journal: Journal) -> OpeningBalancePayload:
@@ -307,31 +303,14 @@ def _payload_from_journal(journal: Journal) -> OpeningBalancePayload:
         ) from exc
 
 
-def post_opening_balance(db: Session, journal_id: int) -> Journal:
+def post_opening_balance(db: Session, journal_id: int, actor: User) -> Journal:
     try:
-        snapshot = get_opening_balance_by_id(db, journal_id)
-        if snapshot.status == JournalStatus.POSTED:
-            db.rollback()
-            return get_opening_balance_by_id(db, journal_id)
-
-        locked_codes = sorted({detail.kode_akun for detail in snapshot.details})
-        accounts = _lock_accounts(db, locked_codes)
-        journal = get_opening_balance_by_id(db, journal_id, for_update=True)
-        snapshot_details = [
-            (detail.line_no, detail.kode_akun, detail.debit, detail.kredit)
-            for detail in snapshot.details
-        ]
-        current_details = [
-            (detail.line_no, detail.kode_akun, detail.debit, detail.kredit)
-            for detail in journal.details
-        ]
-        if current_details != snapshot_details:
-            raise OpeningBalanceConflictError(
-                "Detail saldo awal berubah; muat ulang lalu ulangi request."
-            )
+        branch = lock_accountant_branch(db, actor)
+        journal = get_opening_balance_by_id(db, journal_id, branch, for_update=True)
         if journal.status == JournalStatus.POSTED:
             db.rollback()
-            return get_opening_balance_by_id(db, journal_id)
+            return get_opening_balance_by_id(db, journal_id, branch)
+        accounts = _lock_accounts(db, sorted({detail.kode_akun for detail in journal.details}), branch.id)
         payload = _payload_from_journal(journal)
         _validate_payload(payload, accounts)
         journal.status = JournalStatus.POSTED
@@ -346,4 +325,4 @@ def post_opening_balance(db: Session, journal_id: int) -> Journal:
     except Exception:
         db.rollback()
         raise
-    return get_opening_balance_by_id(db, journal_id)
+    return get_opening_balance_by_id(db, journal_id, branch)

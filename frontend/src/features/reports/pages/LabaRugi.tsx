@@ -1,8 +1,8 @@
+import { MappingNotice } from '../components/MappingNotice'
 import { useRef, useState } from 'react'
 import { localDate } from '@/shared/money'
-import { ReportDocument } from '../components/ReportDocument'
+import { ProfitLossDocument } from '../components/ProfitLossDocument'
 import { ReportState } from '../components/ReportState'
-import { ReportSummaryCards } from '../components/ReportSummaryCards'
 import { ReportToolbar } from '../components/ReportToolbar'
 import { useProfitLoss } from '../hooks/useReports'
 import { profitLossDocument } from '../reportPresentation'
@@ -16,13 +16,18 @@ export function LabaRugi() {
   const [input, setInput] = useState(defaultPeriod)
   const [applied, setApplied] = useState(input)
   const [filterError, setFilterError] = useState('')
+  const [showPercentage, setShowPercentage] = useState(true)
+  const [hideZeroAccounts, setHideZeroAccounts] = useState(false)
   const documentRef = useRef<HTMLElement>(null)
   const { data, ...state } = useProfitLoss(applied.from, applied.to)
   const report = data && data.journalCount > 0 ? profitLossDocument(data) : null
+  const netSalesMinor = data?.subtotals?.find(
+    group => group.category === 'REVENUE' && group.reportGroup === 'PENJUALAN_BERSIH',
+  )?.amountMinor ?? null
   const output = data && report ? {
     report,
     documentRef,
-    filename: `laba-rugi-${data.dateFrom}-${data.dateTo}.csv`,
+    filename: `laba-rugi-${data.branch ? data.branch.code + '-' : ''}${data.dateFrom}-${data.dateTo}.csv`,
   } : null
 
   function apply() {
@@ -48,9 +53,11 @@ export function LabaRugi() {
   }
 
   return (
-    <main className="min-w-0 flex-1 space-y-5 overflow-y-auto bg-[#F8F9FA] p-4 sm:p-6">
+    <main className="min-w-0 flex-1 space-y-4 overflow-y-auto bg-[#F8F9FA] p-4 sm:p-6">
+      <h2 className="text-xl font-bold tracking-tight text-[#10152f] sm:text-2xl">Laporan Laba Rugi</h2>
       <ReportToolbar
         mode="period"
+        compact
         from={input.from}
         to={input.to}
         onFromChange={from => setInput(current => ({ ...current, from }))}
@@ -64,15 +71,19 @@ export function LabaRugi() {
       )}
       {filterError && <p role="alert" className="rounded-lg border border-red-100 bg-red-50 p-3 text-xs text-red-700">{filterError}</p>}
 
-      {data && (
-        <ReportSummaryCards items={[
-          { label: 'Total Pendapatan', amountMinor: data.totalRevenueMinor, detail: 'Seluruh pendapatan dalam periode' },
-          { label: 'Total Beban', amountMinor: data.totalExpensesMinor, detail: 'Seluruh beban dalam periode' },
-          { label: 'Laba / Rugi Bersih', amountMinor: data.profitMinor, detail: 'Pendapatan dikurangi beban', accent: true },
-        ]} />
-      )}
+      {data?.mappingIncomplete && <MappingNotice count={data.unmappedAccountCount} />}
       <ReportState {...state} emptyMessage={data?.journalCount === 0 ? 'Tidak ada data pada periode ini' : undefined} />
-      {report && <ReportDocument report={report} documentRef={documentRef} />}
+      {report && (
+        <ProfitLossDocument
+          report={report}
+          documentRef={documentRef}
+          netSalesMinor={netSalesMinor}
+          showPercentage={showPercentage}
+          onShowPercentageChange={setShowPercentage}
+          hideZeroAccounts={hideZeroAccounts}
+          onHideZeroAccountsChange={setHideZeroAccounts}
+        />
+      )}
     </main>
   )
 }

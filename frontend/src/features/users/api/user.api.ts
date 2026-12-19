@@ -13,9 +13,9 @@ import type {
 
 const USERS_ENDPOINT = '/users';
 
-export async function getUsers(filters: UserFilters): Promise<UserListResponse> {
+export async function getUsers(filters: UserFilters, signal?: AbortSignal): Promise<UserListResponse> {
   if (!USE_MOCK_API) {
-    const response = await publicApi.get<UserListResponse>(USERS_ENDPOINT, { params: filters });
+    const response = await publicApi.get<UserListResponse>(USERS_ENDPOINT, { params: filters, signal });
     return response.data;
   }
 
@@ -23,6 +23,7 @@ export async function getUsers(filters: UserFilters): Promise<UserListResponse> 
   const term = filters.search.trim().toLowerCase();
   const data = readStore().users.filter((user) => (
     (!term || `${user.name} ${user.email}`.toLowerCase().includes(term))
+    && (!filters.branchId || user.branchId === filters.branchId)
     && (filters.role === 'ALL' || user.role === filters.role)
     && (filters.status === 'ALL' || user.status === filters.status)
   ));
@@ -73,6 +74,7 @@ export async function createUser(payload: CreateUserPayload): Promise<User> {
       name: payload.name.trim(),
       email,
       role: payload.role,
+      branchId: payload.branchId,
       status: 'ACTIVE',
       createdAt: now,
       updatedAt: now,
@@ -106,6 +108,7 @@ export async function updateUser(id: number, payload: UpdateUserPayload): Promis
       name: payload.name.trim(),
       email,
       role: payload.role,
+      branchId: payload.branchId,
       status: payload.status,
       updatedAt: new Date().toISOString(),
     };
@@ -125,5 +128,9 @@ export async function updateUserStatus(
   requireMockAdmin();
   const user = readStore().users.find((item) => item.id === id);
   if (!user) throw new Error('Pengguna tidak ditemukan.');
-  return updateUser(id, { ...user, status: payload.status });
+  return updateUser(id, { ...user, branchId: user.branchId ?? null, status: payload.status });
+}
+
+export async function resetUserPassword(id: number, payload: { adminPassword: string; newPassword: string; confirmPassword: string }) {
+  await publicApi.post<void>(`${USERS_ENDPOINT}/${id}/reset-password`, payload);
 }

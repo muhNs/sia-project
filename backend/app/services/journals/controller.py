@@ -3,12 +3,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, Path, Query, status
-from sqlalchemy.orm import Session
+from fastapi import Header, HTTPException, Path, Query, status
 
-from app.database.models.user import User
-from app.database.session import get_db
-from app.middleware.authentication import authenticate
+from app.middleware.branch_scope import (
+    AccountantActor, BranchSelection, CurrentUser, DbSession, resolve_branch,
+)
 from app.services.journals import service
 from app.services.journals.schemas import (
     CreateJournalBatchRequest,
@@ -20,8 +19,6 @@ from app.services.journals.schemas import (
 )
 
 
-DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(authenticate)]
 JournalIdPath = Annotated[int, Path(ge=1)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 
@@ -46,8 +43,10 @@ def _http_errors() -> Iterator[None]:
 def list_journals(
     query: Annotated[JournalListQuery, Query()],
     db: DbSession,
+    actor: CurrentUser,
 ) -> JournalPage:
-    journals, total, draft_count, posted_count = service.list_journals(db, query)
+    scope = resolve_branch(db, actor, query.branch_id, allow_all=True)
+    journals, total, draft_count, posted_count = service.list_journals(db, query, scope)
     return JournalPage(
         items=[JournalResponse.from_journal(journal) for journal in journals],
         total=total,
@@ -61,21 +60,26 @@ def list_journals(
 def export_journals(
     query: Annotated[JournalListQuery, Query()],
     db: DbSession,
+    actor: CurrentUser,
 ) -> list[JournalResponse]:
-    journals, _, _, _ = service.list_journals(db, query, export_all=True)
+    scope = resolve_branch(db, actor, query.branch_id, allow_all=True)
+    journals, _, _, _ = service.list_journals(db, query, scope, export_all=True)
     return [JournalResponse.from_journal(journal) for journal in journals]
 
 
-def get_journal(journal_id: JournalIdPath, db: DbSession) -> JournalResponse:
+def get_journal(
+    journal_id: JournalIdPath, db: DbSession, actor: CurrentUser, branch_id: BranchSelection = None,
+) -> JournalResponse:
+    scope = resolve_branch(db, actor, branch_id, allow_all=True)
     with _http_errors():
-        journal = service.get_journal(db, journal_id)
+        journal = service.get_journal(db, journal_id, scope)
     return JournalResponse.from_journal(journal)
 
 
 def create_journal_batch(
     payload: CreateJournalBatchRequest,
     idempotency_key: IdempotencyKey,
-    actor: CurrentUser,
+    actor: AccountantActor,
     db: DbSession,
 ) -> CreateJournalBatchResponse:
     with _http_errors():
@@ -85,7 +89,7 @@ def create_journal_batch(
 def update_journal(
     journal_id: JournalIdPath,
     payload: JournalDraftPayload,
-    actor: CurrentUser,
+    actor: AccountantActor,
     db: DbSession,
 ) -> JournalResponse:
     with _http_errors():
@@ -95,7 +99,7 @@ def update_journal(
 
 def delete_journal(
     journal_id: JournalIdPath,
-    actor: CurrentUser,
+    actor: AccountantActor,
     db: DbSession,
 ) -> None:
     with _http_errors():
@@ -104,7 +108,7 @@ def delete_journal(
 
 def post_journal(
     journal_id: JournalIdPath,
-    actor: CurrentUser,
+    actor: AccountantActor,
     db: DbSession,
 ) -> JournalResponse:
     with _http_errors():

@@ -112,6 +112,7 @@ class JournalResponse(CamelModel):
     source: JournalSource
     type: JournalType
     created_by: int
+    created_by_name: str = Field(description="Nama pengguna yang membuat jurnal.")
     created_at: datetime
     lines: list[JournalLineResponse]
 
@@ -135,6 +136,7 @@ class JournalResponse(CamelModel):
             source=journal.sumber,
             type=journal.jenis_jurnal,
             created_by=journal.created_by,
+            created_by_name=journal.creator.nama,
             created_at=journal.created_at,
             lines=[
                 JournalLineResponse(

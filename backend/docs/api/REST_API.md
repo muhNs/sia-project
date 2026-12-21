@@ -204,7 +204,7 @@ Buat satu draft dengan satu item di `journals`. Untuk batch, kirim sampai 100 it
 {"created":1,"journalIds":[2],"transactionCodes":["TRX-20261218-IN-00001"],"cashClassificationConfigured":true}
 ```
 
-`JournalResponse` berisi ID jurnal, `branch`, `branchId`, nomor, tanggal, `type`, `source`, `status`, ID pembuat (`createdBy`) dan `lines`. `DRAFT` tersimpan untuk review. Pembuat dapat mengganti draft GENERAL lewat PUT dan dapat menghapusnya. `POST /api/v1/journals/{journal_id}/post` mengunci status menjadi `POSTED` sesudah memeriksa akun dan saldo. Ledger, laporan, dan nilai keuangan Dashboard menghitung jurnal POSTED. Untuk jurnal AI gunakan aksi `approve` pada thread sebagai jalur simpan draft.
+`JournalResponse` berisi ID jurnal, `branch`, `branchId`, nomor, tanggal, `type`, `source`, `status`, ID pembuat (`createdBy`), nama pembuat (`createdByName`), dan `lines`. Nama diambil dari profil pengguna. Untuk jurnal Asisten AI, pembuat adalah akuntan yang menyetujui penyimpanan draft melalui aksi `approve`. `DRAFT` tersimpan untuk review. Pembuat dapat mengganti draft GENERAL lewat PUT dan dapat menghapusnya. `POST /api/v1/journals/{journal_id}/post` mengunci status menjadi `POSTED` sesudah memeriksa akun dan saldo. Ledger, laporan, dan nilai keuangan Dashboard menghitung jurnal POSTED.
 
 `OpeningBalancePayload` memakai `openingDate`, `description`, dan `lines` dengan format nominal yang sama. Pilih akun aktif kategori `ASSET`, `LIABILITY`, atau `EQUITY`, maksimal satu baris per akun. Server memastikan satu jurnal OPENING per cabang. Saat belum ada, GET mengembalikan JSON `null`. Saat sudah ada DRAFT, gunakan PUT untuk mengganti isi. POST aksi `/{journal_id}/post` melakukan validasi ulang. Setelah POSTED, saldo awal terkunci. Tanggal menggunakan tanggal yang dipilih di request. Layanan memeriksa tanggal kalender dan status saldo awal. Riwayat jurnal umum yang sudah ada tidak menjadi kondisi blokir tambahan pada alur ini.
 
@@ -962,7 +962,7 @@ Seluruh batch atomik. Kirim Idempotency-Key dan gunakan source MANUAL untuk inpu
 
 #### `GET /api/v1/journals/{journal_id}`
 
-Termasuk jenis, status, createdBy, branch dan baris debit/kredit. **Akses** Keduanya. **Scope** Satu atau semua untuk admin.
+Termasuk jenis, status, `createdBy`, `createdByName`, cabang, dan baris debit/kredit. **Akses** Keduanya. **Scope** Satu atau semua untuk admin.
 
 - Parameter
   - `journal_id` (path, integer, wajib, min. 1)

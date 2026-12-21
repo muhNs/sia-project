@@ -56,9 +56,10 @@ export function JournalDetailDialog({
       }
     >
       {journal.branch && <p className="mb-3 text-sm text-slate-600">{journal.branch.code} · {journal.branch.name}</p>}
-      <dl className="mb-5 grid grid-cols-2 gap-4 rounded-xl border border-[#e6eaf2] bg-[#f8f9fd] p-4 sm:grid-cols-4">
+      <dl className="mb-5 grid grid-cols-2 gap-4 rounded-xl border border-[#e6eaf2] bg-[#f8f9fd] p-4 sm:grid-cols-3 lg:grid-cols-5">
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Tanggal transaksi</dt><dd className="text-xs font-semibold text-[#172033]">{formatJournalDate(journal.transactionDate)}</dd></div>
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Jenis jurnal</dt><dd className="text-xs font-semibold text-[#172033]">{journal.type === 'OPENING' ? 'Saldo Awal' : 'Jurnal Umum'}</dd></div>
+        <div><dt className="mb-1.5 text-[11px] text-slate-500">Pembuat Jurnal</dt><dd className="break-words text-xs font-semibold text-[#172033]">{journal.createdByName || '—'}</dd></div>
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Sumber</dt><dd className="text-xs font-semibold text-[#172033]">{journal.source === 'AI_AGENT' ? 'Asisten AI' : 'Manual'}</dd></div>
         <div><dt className="mb-1.5 text-[11px] text-slate-500">Status</dt><dd><JournalStatusBadge status={journal.status} /></dd></div>
       </dl>

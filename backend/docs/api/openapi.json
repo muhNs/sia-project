@@ -6388,6 +6388,11 @@
             "type": "integer",
             "title": "Createdby"
           },
+          "createdByName": {
+            "type": "string",
+            "title": "Createdbyname",
+            "description": "Nama pengguna yang membuat jurnal."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -6414,6 +6419,7 @@
           "source",
           "type",
           "createdBy",
+          "createdByName",
           "createdAt",
           "lines"
         ],

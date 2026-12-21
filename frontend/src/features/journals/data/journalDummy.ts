@@ -37,7 +37,7 @@ function line(id: number, accountCode: string, debit: number, credit: number) {
 
 /** Small UI fixtures. No API, authentication, or persistent storage is involved. */
 export function createJournalDummyData(): Journal[] {
-  const common = { type: 'GENERAL' as const, createdBy: 2, createdAt: timestamp };
+  const common = { type: 'GENERAL' as const, createdBy: 2, createdByName: 'Akuntan Demo', createdAt: timestamp };
   return [
     {
       ...common, id: 29, transactionCode: 'TRX-00029',

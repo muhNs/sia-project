@@ -41,6 +41,7 @@ interface JournalApiResponse {
   source: JournalSource;
   type: JournalType;
   createdBy: number;
+  createdByName: string;
   createdAt: string;
   lines: JournalLineApiResponse[];
 }
@@ -74,6 +75,7 @@ interface CreateJournalBatchApiRequest {
 function fromApiJournal(journal: JournalApiResponse): Journal {
   return {
     ...journal,
+    createdByName: journal.createdByName ?? null,
     lines: journal.lines,
   };
 }
@@ -134,6 +136,7 @@ function mockAccountOptions(db: MockDatabase): AccountOption[] {
 function materialize(journal: StoredJournal, db: MockDatabase): Journal {
   return {
     ...journal,
+    createdByName: db.users.find(user => user.id === journal.createdBy)?.name ?? null,
     lines: journal.lines.map(line => {
       const account = db.accounts.find(item => item.id === line.accountId);
       return {

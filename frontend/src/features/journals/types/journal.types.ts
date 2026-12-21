@@ -24,6 +24,7 @@ export interface Journal {
   source: JournalSource;
   type: JournalType;
   createdBy: number;
+  createdByName: string | null;
   createdAt: string;
   lines: JournalLine[];
 }

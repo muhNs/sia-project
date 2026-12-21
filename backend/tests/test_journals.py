@@ -11,11 +11,14 @@ from tests.branch_fixtures import create_sqlite_schema
 
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.database.models.ai_agent_thread import AIAgentThread
 from app.database.models.enums import UserRole
 from app.database.models.user import User
 from app.database.session import get_db
 from app.main import app
+from app.services.ai_agent.tools import DatabaseThreadStore
 from app.services.auth import service as auth_service
+from app.services.journals.schemas import JournalDraftPayload
 
 
 ORIGIN = "http://localhost:5173"
@@ -136,6 +139,7 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
                 "journals",
                 "journal_code_sequences",
                 "auth_sessions",
+                "ai_agent_threads",
                 "accounts",
                 "users",
             ):
@@ -281,6 +285,41 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(exported.json()), 3)
         self.assertTrue(all(len(item["lines"]) == 2 for item in exported.json()))
 
+    async def test_list_detail_and_export_name_the_creator_of_manual_and_ai_journals(self):
+        owner = await self.login("accountant@example.com")
+        manual = await request(
+            "POST", "/api/v1/journals/batch", cookies=owner, headers={**HEADERS, "idempotency-key": "manual-creator"},
+            body={"journals": [self.journal("MANUAL-CREATOR", "1001", "4001")]},
+        )
+        self.assertEqual(manual.status_code, 201, manual.body)
+
+        thread_id = "test-ai-journal-creator"
+        with Session(self.engine) as db:
+            db.add(AIAgentThread(id=thread_id, user_id=3, branch_id=1, title="Uji pembuat jurnal AI",
+                                 status="READY_FOR_REVIEW", proposal_version=1))
+            db.commit()
+        store = DatabaseThreadStore(lambda: Session(self.engine), user_id=3, branch_id=1)
+        proposal = JournalDraftPayload.model_validate(self.journal("AI-CREATOR", "1001", "4001"))
+        saved = store.save(thread_id, 1, ["transaction-1"], [proposal])
+
+        expected = {
+            manual.json()["journalIds"][0]: ("MANUAL", 2, "Accountant"),
+            saved["transaction-1"]["journal_id"]: ("AI_AGENT", 3, "Other"),
+        }
+        admin = await self.login("admin@example.com")
+        listing = await request("GET", "/api/v1/journals", cookies=admin)
+        self.assertEqual(listing.status_code, 200, listing.body)
+        exported = await request("GET", "/api/v1/journals/export", cookies=admin)
+        self.assertEqual(exported.status_code, 200, exported.body)
+        for items in (listing.json()["items"], exported.json()):
+            self.assertEqual({item["id"]: (item["source"], item["createdBy"], item["createdByName"])
+                              for item in items}, expected)
+
+        for journal_id, creator in expected.items():
+            detail = await request("GET", f"/api/v1/journals/{journal_id}", cookies=admin)
+            self.assertEqual(detail.status_code, 200, detail.body)
+            self.assertEqual(tuple(detail.json()[key] for key in ("source", "createdBy", "createdByName")), creator)
+
     async def test_validation_ownership_update_post_and_delete(self):
         owner = await self.login("accountant@example.com")
         other = await self.login("other@example.com")
@@ -298,10 +337,12 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
         edited = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=owner, headers=HEADERS)
         self.assertEqual(edited.status_code, 200, edited.body)
         self.assertEqual(edited.json()["transactionCode"], "MANUAL-002")
+        self.assertEqual((edited.json()["createdBy"], edited.json()["createdByName"]), (2, "Accountant"))
 
         posted = await request("POST", f"/api/v1/journals/{journal_id}/post", cookies=owner, headers=HEADERS)
         self.assertEqual(posted.status_code, 200, posted.body)
         self.assertEqual(posted.json()["status"], "POSTED")
+        self.assertEqual((posted.json()["createdBy"], posted.json()["createdByName"]), (2, "Accountant"))
         repeated = await request("POST", f"/api/v1/journals/{journal_id}/post", cookies=owner, headers=HEADERS)
         self.assertEqual(repeated.status_code, 200)
         locked = await request("PUT", f"/api/v1/journals/{journal_id}", body=edit_payload, cookies=owner, headers=HEADERS)

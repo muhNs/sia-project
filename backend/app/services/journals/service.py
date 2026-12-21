@@ -255,7 +255,10 @@ def ensure_journal_editable(journal: Journal) -> None:
 
 
 def _journal_options():
-    return selectinload(Journal.details).selectinload(JournalDetail.account)
+    return (
+        selectinload(Journal.details).selectinload(JournalDetail.account),
+        joinedload(Journal.creator).load_only(User.nama),
+    )
 
 
 def get_journal(db: Session, journal_id: int, scope: BranchScope, *, for_update: bool = False) -> Journal:
@@ -267,7 +270,7 @@ def get_journal(db: Session, journal_id: int, scope: BranchScope, *, for_update:
         statement = statement.options(joinedload(Journal.details).joinedload(JournalDetail.account))
         statement = statement.with_for_update().execution_options(populate_existing=True)
     else:
-        statement = statement.options(_journal_options())
+        statement = statement.options(*_journal_options())
     journal = db.execute(statement).unique().scalar_one_or_none()
     if journal is None:
         raise JournalNotFoundError("Jurnal tidak ditemukan.")
@@ -323,7 +326,7 @@ def list_journals(
     statement = (
         select(Journal)
         .where(*conditions)
-        .options(_journal_options())
+        .options(*_journal_options())
         .order_by(Journal.tanggal.desc(), Journal.id.desc())
     )
     if not export_all:

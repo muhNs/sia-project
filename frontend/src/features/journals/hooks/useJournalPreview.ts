@@ -44,6 +44,7 @@ function addDrafts(inputs: JournalDraftPayload[], source: JournalSource = 'MANUA
     status: 'DRAFT' as const,
     source,
     createdBy: 2,
+    createdByName: 'Akuntan Demo',
     createdAt: new Date().toISOString(),
     lines: makeLines(input),
   }));

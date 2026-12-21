@@ -55,7 +55,7 @@ export function JournalTable({
             <th scope="col" className="px-3 py-3.5 text-right">Debit</th>
             <th scope="col" className="px-3 py-3.5 text-right">Kredit</th>
             <th scope="col" className="px-3 py-3.5">Status</th>
-            <th scope="col" className="px-3 py-3.5">Sumber</th>
+            <th scope="col" className="min-w-32 px-3 py-3.5">Pembuat Jurnal</th>
             <th scope="col" className="min-w-[162px] px-3 py-3.5 text-center">Aksi</th>
           </tr>
         </thead>
@@ -77,7 +77,7 @@ export function JournalTable({
                 {index === 0 && (
                   <>
                     <td rowSpan={journal.lines.length} className="px-3 py-3.5 align-top"><JournalStatusBadge status={journal.status} /></td>
-                    <td rowSpan={journal.lines.length} className="whitespace-nowrap px-3 py-3.5 align-top text-[#64708b]">{journal.source === 'AI_AGENT' ? 'Asisten AI' : 'Manual'}</td>
+                    <td rowSpan={journal.lines.length} className="max-w-52 break-words px-3 py-3.5 align-top text-[#64708b]">{journal.createdByName || '—'}</td>
                     <td rowSpan={journal.lines.length} className="px-3 py-3 align-top">
                       <div className="grid grid-cols-2 gap-1.5">
                         <button type="button" onClick={() => onView(journal)} aria-label={'Detail ' + journal.transactionCode} className={actionStyle + ' border-[#dce2f4] bg-white text-[#304cff] hover:bg-blue-50'}><Eye size={12} /> Detail</button>

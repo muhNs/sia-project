@@ -46,15 +46,7 @@ def list_journals(
     actor: CurrentUser,
 ) -> JournalPage:
     scope = resolve_branch(db, actor, query.branch_id, allow_all=True)
-    journals, total, draft_count, posted_count = service.list_journals(db, query, scope)
-    return JournalPage(
-        items=[JournalResponse.from_journal(journal) for journal in journals],
-        total=total,
-        page=query.page,
-        page_size=query.page_size,
-        draft_count=draft_count,
-        posted_count=posted_count,
-    )
+    return service.list_journals(db, query, scope)
 
 
 def export_journals(
@@ -63,7 +55,7 @@ def export_journals(
     actor: CurrentUser,
 ) -> list[JournalResponse]:
     scope = resolve_branch(db, actor, query.branch_id, allow_all=True)
-    journals, _, _, _ = service.list_journals(db, query, scope, export_all=True)
+    journals = service.export_journals(db, query, scope)
     return [JournalResponse.from_journal(journal) for journal in journals]
 
 

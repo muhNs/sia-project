@@ -378,6 +378,15 @@ class MySQLUserSecurityTests(unittest.TestCase):
             self.assertTrue(balance["isBalanced"])
             self.assertEqual(balance["totalAssets"], cash_total)
             self.assertEqual(ledger["summary"]["closingBalance"], cash_total)
+            journal_page = client.get(f"{base}/journals", params={
+                "account_code": "1101", "date_from": dates["dateFrom"], "date_to": dates["dateTo"], "page_size": 1,
+            })
+            self.assertEqual(journal_page.status_code, 200, journal_page.text)
+            summary = journal_page.json()
+            self.assertEqual((len(summary["items"]), summary["postedTotalDebit"], summary["postedTotalCredit"]),
+                             (1, cash_total, cash_total))
+        all_journals = admin.get(f"{base}/journals", params={"branchId": "all", "page_size": 1}).json()
+        self.assertEqual((all_journals["postedTotalDebit"], all_journals["postedTotalCredit"]), ("320.00", "320.00"))
         dash = first.get(f"{base}/dashboard", params={"period": "2026-11", "branchId": "all"}).json()
         self.assertEqual(dash["filters"]["branchId"], str(a))
         self.assertEqual(dash["kpis"]["cashBalance"]["value"], "110.00")

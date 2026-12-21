@@ -320,6 +320,51 @@ class JournalApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(detail.status_code, 200, detail.body)
             self.assertEqual(tuple(detail.json()[key] for key in ("source", "createdBy", "createdByName")), creator)
 
+    async def test_posted_totals_follow_filters_and_cover_all_pages(self):
+        owner = await self.login("accountant@example.com")
+        split = self.journal("TOTAL-SPLIT", "1001", "4001", "Penjualan contoh")
+        split["lines"] = [
+            {"accountCode": "1001", "debit": "100.10", "credit": "0.00"},
+            {"accountCode": "1002", "debit": "25.15", "credit": "0.00"},
+            {"accountCode": "4001", "debit": "0.00", "credit": "125.25"},
+        ]
+        sale = {**self.journal("TOTAL-SALE", "1001", "4001", "Penjualan contoh"), "transactionDate": "2026-11-20"}
+        outside = {**self.journal("TOTAL-OUTSIDE", "1001", "4001"), "transactionDate": "2026-11-21"}
+        draft = {**self.journal("TOTAL-DRAFT", "1001", "4001"), "transactionDate": "2026-11-20"}
+        created = await request(
+            "POST", "/api/v1/journals/batch", cookies=owner, headers={**HEADERS, "idempotency-key": "posted-totals"},
+            body={"journals": [split, sale, outside, draft]},
+        )
+        self.assertEqual(created.status_code, 201, created.body)
+        for journal_id in created.json()["journalIds"][:3]:
+            posted = await request("POST", f"/api/v1/journals/{journal_id}/post", cookies=owner, headers=HEADERS)
+            self.assertEqual(posted.status_code, 200, posted.body)
+
+        base = "/api/v1/journals"
+        period = "date_from=2026-11-19&date_to=2026-11-20"
+        for query, amount, count in (
+            (f"{period}&page=1&page_size=1", "225.25", 3),
+            (f"{period}&page=2&page_size=1", "225.25", 3),
+            (f"{period}&page=9&page_size=1", "225.25", 3),
+            (period, "225.25", 3),
+            (f"{period}&search=Penjualan", "225.25", 2),
+            (f"{period}&account_code=1002", "125.25", 1),
+            (f"{period}&status=DRAFT", "0.00", 1),
+            (f"{period}&status=POSTED", "225.25", 2),
+            (f"{period}&source=AI_AGENT", "0.00", 0),
+            ("", "325.25", 4),
+        ):
+            with self.subTest(query=query):
+                response = await request("GET", f"{base}?{query}", cookies=owner)
+                self.assertEqual(response.status_code, 200, response.body)
+                result = response.json()
+                self.assertEqual((result["total"], result["postedTotalDebit"], result["postedTotalCredit"]),
+                                 (count, amount, amount))
+
+        first_page = (await request("GET", f"{base}?{period}&page_size=1", cookies=owner)).json()
+        self.assertEqual([item["status"] for item in first_page["items"]], ["DRAFT"])
+        self.assertEqual((first_page["draftCount"], first_page["postedCount"]), (1, 2))
+
     async def test_validation_ownership_update_post_and_delete(self):
         owner = await self.login("accountant@example.com")
         other = await self.login("other@example.com")

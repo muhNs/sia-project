@@ -1,4 +1,4 @@
-import { decimalToMinor, minorToDecimal } from '@/shared/money';
+import { decimalToMinor, localDate, minorToDecimal } from '@/shared/money';
 import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
 import type { DraftJournalInput, Journal, JournalListQuery } from './types/journal.types';
 
@@ -7,9 +7,27 @@ export const journalNumber = { format: (value: string | number | bigint) =>
 const journalDate = new Intl.DateTimeFormat('id-ID', {
   day: '2-digit', month: 'short', year: 'numeric',
 });
+const periodDate = new Intl.DateTimeFormat('id-ID', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+});
 
 export function formatJournalDate(value: string) {
   return journalDate.format(new Date(value + 'T12:00:00'));
+}
+
+export function defaultJournalPeriod() {
+  const dateTo = localDate();
+  return { dateFrom: `${dateTo.slice(0, 7)}-01`, dateTo };
+}
+
+export function formatJournalPeriod(dateFrom: string, dateTo: string): string {
+  const start = dateFrom ? new Date(`${dateFrom}T00:00:00Z`) : null;
+  const end = dateTo ? new Date(`${dateTo}T00:00:00Z`) : null;
+  if (Number.isNaN(start?.getTime()) || Number.isNaN(end?.getTime())) return '—';
+  if (start && end) return periodDate.formatRange(start, end);
+  if (start) return `Mulai ${periodDate.format(start)}`;
+  if (end) return `Sampai ${periodDate.format(end)}`;
+  return 'Semua periode';
 }
 
 export function getJournalTotals(journal: Journal) {
@@ -17,6 +35,18 @@ export function getJournalTotals(journal: Journal) {
     debit: journal.lines.reduce((sum, line) => sum + decimalToMinor(line.debit), 0n),
     credit: journal.lines.reduce((sum, line) => sum + decimalToMinor(line.credit), 0n),
   };
+}
+
+export function getPostedJournalTotals(journals: readonly Journal[]) {
+  const total = { debit: 0n, credit: 0n };
+  for (const journal of journals) {
+    if (journal.status === 'POSTED') {
+      const amounts = getJournalTotals(journal);
+      total.debit += amounts.debit;
+      total.credit += amounts.credit;
+    }
+  }
+  return total;
 }
 
 export function filterPreviewJournals(journals: Journal[], query: JournalListQuery) {

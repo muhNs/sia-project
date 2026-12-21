@@ -28,6 +28,20 @@ function loadTypeScript(relativePath, dependencies = {}) {
 const csv = loadTypeScript('src/shared/csv.ts');
 const ledgerExport = loadTypeScript('src/features/ledger/ledger.export.ts', { '@/shared/csv': csv });
 const validation = loadTypeScript('src/features/ledger/ledger.validation.ts');
+const money = loadTypeScript('src/shared/money.ts');
+const journalHelpers = loadTypeScript('src/features/journals/journal.helpers.ts', {
+  '@/shared/money': money,
+  '@/features/ledger/ledger.format': loadTypeScript('src/features/ledger/ledger.format.ts'),
+});
+
+function loadJournalApi(dependencies = {}) {
+  return loadTypeScript('src/features/journals/api/journal.api.ts', {
+    '@/lib/http': {}, '@/shared/csv': csv, '@/shared/config': { USE_MOCK_API: false },
+    '@/shared/mock/store': {}, '@/features/auth/api/auth.api': {}, '../journal.validation': {}, '@/shared/api/accounts': {},
+    '@/shared/money': money, '../journal.helpers': journalHelpers,
+    ...dependencies,
+  });
+}
 
 function setup(respond) {
   const calls = [];
@@ -184,11 +198,7 @@ test('text cells neutralize spreadsheet formulas and control/whitespace prefixes
 });
 
 test('shared CSV extraction retains Journal export columns, decimal formatting and escaping', () => {
-  const journalApi = loadTypeScript('src/features/journals/api/journal.api.ts', {
-    '@/lib/http': {}, '@/shared/csv': csv, '@/shared/config': { USE_MOCK_API: false },
-    '@/shared/mock/store': {}, '@/features/auth/api/auth.api': {}, '../journal.validation': {}, '@/shared/api/accounts': {},
-    '@/shared/money': loadTypeScript('src/shared/money.ts'),
-  });
+  const journalApi = loadJournalApi();
   const output = journalApi.journalsToCsv([{
     transactionDate: '2026-11-01', transactionCode: 'JRN-1', description: 'Penerimaan "kas", Jakarta',
     type: 'GENERAL', status: 'POSTED', source: 'MANUAL',
@@ -198,6 +208,44 @@ test('shared CSV extraction retains Journal export columns, decimal formatting a
   const rows = parseCsv(output.slice(1));
   assert.deepEqual(rows[0], ['Tanggal', 'Kode Transaksi', 'Deskripsi', 'Jenis', 'Status', 'Sumber', 'Kode Akun', 'Nama Akun', 'Debit', 'Kredit']);
   assert.deepEqual(rows[1], ['2026-11-01', "'JRN-1", 'Penerimaan "kas", Jakarta', 'GENERAL', 'POSTED', 'MANUAL', "'1101", "'=nama", '9007199254740993.25', '0.00']);
+});
+
+test('mock journal totals include posted journals across pages, with decimal precision', async () => {
+  const journal = (id, transactionDate, status, minor) => ({
+    id, transactionDate, status, transactionCode: `JRN-${id}`, description: 'Uji',
+    lines: [
+      { id: id * 2, accountId: 1, debitMinor: minor, creditMinor: 0 },
+      { id: id * 2 + 1, accountId: 2, debitMinor: 0, creditMinor: minor },
+    ],
+  });
+  const journalApi = loadJournalApi({
+    '@/shared/config': { USE_MOCK_API: true },
+    '@/features/auth/api/auth.api': { requireMockUser: () => ({ id: 1 }) },
+    '@/shared/mock/store': { readStore: () => ({
+      accounts: [], users: [],
+      journals: [
+        journal(1, '2026-11-09', 'POSTED', 1025),
+        journal(2, '2026-11-10', 'POSTED', 2001),
+        journal(3, '2026-11-11', 'DRAFT', 10000),
+        journal(4, '2026-12-01', 'POSTED', 3000),
+      ],
+    }) },
+  });
+  const query = {
+    search: '', accountCode: '', source: '', status: '',
+    dateFrom: '2026-11-01', dateTo: '2026-11-30', page: 1, pageSize: 1,
+  };
+  const first = await journalApi.getJournals(query);
+  const second = await journalApi.getJournals({ ...query, page: 2 });
+  assert.equal(first.items[0].status, 'DRAFT');
+  assert.equal(second.items[0].status, 'POSTED');
+  for (const page of [first, second]) {
+    assert.equal(page.postedTotalDebit, '30.26');
+    assert.equal(page.postedTotalCredit, '30.26');
+  }
+  const drafts = await journalApi.getJournals({ ...query, status: 'DRAFT' });
+  assert.equal(drafts.postedTotalDebit, '0.00');
+  assert.equal(drafts.postedTotalCredit, '0.00');
 });
 
 test('empty export retains the CSV summary and backend failures propagate', async () => {

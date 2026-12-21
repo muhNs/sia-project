@@ -18,16 +18,16 @@ import { JournalDetailDialog } from '../components/JournalDetailDialog';
 import { JournalEditDialog } from '../components/JournalEditDialog';
 import { JournalFilters } from '../components/JournalFilters';
 import { JournalTable } from '../components/JournalTable';
+import { JournalTotals } from '../components/JournalTotals';
 import { Pagination } from '../components/Pagination';
 import { useJournalAccountOptions } from '../hooks/useJournalAccountOptions';
 import { useJournals } from '../hooks/useJournals';
+import { defaultJournalPeriod } from '../journal.helpers';
 import type { Journal, JournalDraftPayload, JournalListQuery } from '../types/journal.types';
 import type { User } from '@/features/users/types/user.types';
 
-const initialQuery: JournalListQuery = {
+const initialQuery: Omit<JournalListQuery, 'dateFrom' | 'dateTo'> = {
   search: '',
-  dateFrom: '',
-  dateTo: '',
   status: '',
   source: '',
   accountCode: '',
@@ -62,7 +62,7 @@ export function JournalListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedId = Number(searchParams.get('journalId'));
   const accountFilterEnabled = user?.role === 'ACCOUNTANT' || !!branchId;
-  const [query, setQuery] = useState<JournalListQuery>(() => ({ ...initialQuery, branchId }));
+  const [query, setQuery] = useState<JournalListQuery>(() => ({ ...initialQuery, ...defaultJournalPeriod(), branchId }));
   const journals = useJournals(query);
   const accountOptions = useJournalAccountOptions(branchId, accountFilterEnabled, true);
   const exportRequest = useRef<AbortController>(null);
@@ -196,15 +196,6 @@ export function JournalListPage() {
         </div>
       </div>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#f8f9fd] px-3.5 py-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-[#64708b]">
-          <span><strong className="text-[#172033]">{journals.total}</strong> jurnal sesuai</span>
-          <span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-amber-500" /><strong className="text-[#a75b00]">{journals.draftCount}</strong> Draft</span>
-          <span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-emerald-500" /><strong className="text-[#16703d]">{journals.postedCount}</strong> Posted</span>
-        </div>
-        <span className="rounded-md border border-[#dce2f4] bg-white px-2 py-1 text-[10px] font-medium text-[#64708b]">Data API jurnal</span>
-      </div>
-
       {notice && (
         <div role="status" aria-live="polite" className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-800">
           <CheckCircle2 size={16} className="shrink-0" /><span className="flex-1">{notice}</span>
@@ -225,6 +216,7 @@ export function JournalListPage() {
       <JournalFilters value={query} accounts={accountOptions.accounts} accountFilterEnabled={accountFilterEnabled} onChange={setQuery} />
       {invalidPeriod && <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2.5 text-xs text-red-700">Tanggal mulai tidak boleh melebihi tanggal akhir. Sesuaikan periode untuk menampilkan jurnal.</p>}
       {journals.loading && <p role="status" className="mb-3 rounded-lg bg-blue-50 px-3 py-2.5 text-xs text-blue-700">Memuat jurnal dari backend…</p>}
+      {!invalidPeriod && <JournalTotals dateFrom={query.dateFrom} dateTo={query.dateTo} summary={journals.summary} />}
 
       <JournalTable
         journals={journals.items}

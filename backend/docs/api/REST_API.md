@@ -924,6 +924,7 @@ Urut transactionDate dan ID menurun. Hitung draftCount/postedCount dengan filter
   - `page` (query, integer, opsional, default `1`, min. 1)
   - `page_size` (query, integer, opsional, default `10`, min. 1, maks. 100)
 - Respons `200` dengan `application/json` dan bentuk `JournalPage`.
+- `postedTotalDebit` dan `postedTotalCredit` berisi string desimal dua digit pecahan untuk seluruh jurnal POSTED yang sesuai filter dan cakupan cabang, sebelum paginasi. Kedua nilai `"0.00"` jika tidak ada jurnal POSTED yang cocok.
 - Error khusus 404 cabang tak ditemukan, 422 rentang tanggal terbalik.
 
 <a id="op-get-journals-export"></a>

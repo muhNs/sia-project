@@ -1,4 +1,5 @@
 import { RotateCcw, Search } from 'lucide-react';
+import { defaultJournalPeriod } from '../journal.helpers';
 import type { AccountOption, JournalListQuery } from '../types/journal.types';
 
 interface JournalFiltersProps {
@@ -16,7 +17,7 @@ export function JournalFilters({ value, accounts, accountFilterEnabled, onChange
     onChange({ ...value, ...next, page: 1 });
   }
   function reset() {
-    patch({ search: '', dateFrom: '', dateTo: '', status: '', source: '', accountCode: '' });
+    patch({ ...defaultJournalPeriod(), search: '', status: '', source: '', accountCode: '' });
   }
   return (
     <div className="mb-5 space-y-3">

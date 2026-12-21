@@ -1,7 +1,7 @@
 import { formatLedgerCurrency } from '@/features/ledger/ledger.format';
 import { Eye, LockKeyhole, Pencil, Send, Trash2 } from 'lucide-react';
 import type { Journal } from '../types/journal.types';
-import { formatJournalDate, getJournalTotals, journalNumber } from '../journal.helpers';
+import { formatJournalDate, getPostedJournalTotals, journalNumber } from '../journal.helpers';
 import { JournalStatusBadge } from './JournalStatusBadge';
 
 interface JournalTableProps {
@@ -32,8 +32,7 @@ export function JournalTable({
       </div>
     );
   }
-  const totalDebit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).debit, 0n);
-  const totalCredit = journals.reduce((sum, journal) => sum + getJournalTotals(journal).credit, 0n);
+  const { debit, credit } = getPostedJournalTotals(journals);
   const actionStyle = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500';
 
   return (
@@ -104,7 +103,7 @@ export function JournalTable({
           </tbody>
         ))}
         <tfoot className="border-t border-[#dce2f4] bg-[#f8f9fd] font-semibold text-[#172033]">
-          <tr><th scope="row" colSpan={showBranch ? 5 : 4} className="px-3 py-3.5">Total halaman ini (Rp)</th><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalDebit)}</td><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(totalCredit)}</td><td colSpan={3} /></tr>
+          <tr><th scope="row" colSpan={showBranch ? 5 : 4} className="px-3 py-3.5">Total Posted halaman ini (Rp)</th><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(debit)}</td><td className="whitespace-nowrap px-3 py-3.5 text-right tabular-nums">{journalNumber.format(credit)}</td><td colSpan={3} /></tr>
         </tfoot>
       </table>
     </div>

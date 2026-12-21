@@ -82,7 +82,7 @@ async function journalRequest(path, options = {}) {
 
 | Metode | Endpoint | Keterangan | Status sukses |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/journals` | Daftar jurnal dan ringkasan status | `200 OK` |
+| `GET` | `/api/v1/journals` | Daftar jurnal, ringkasan status, dan total debit/kredit POSTED | `200 OK` |
 | `GET` | `/api/v1/journals/export` | Seluruh jurnal yang cocok untuk ekspor CSV frontend | `200 OK` |
 | `POST` | `/api/v1/journals/batch` | Membuat satu atau lebih draft secara atomik | `201 Created` |
 | `GET` | `/api/v1/journals/{journal_id}` | Detail satu jurnal | `200 OK` |
@@ -248,6 +248,8 @@ hanya baris akun yang digunakan sebagai filter.
 
 Hasil diurutkan berdasarkan `transactionDate DESC`, kemudian `id DESC`.
 
+`postedTotalDebit` dan `postedTotalCredit` adalah string desimal dengan dua angka pecahan. Server menjumlahkan seluruh baris jurnal POSTED dalam cakupan cabang dan filter aktif sebelum paginasi. Filter akun memilih jurnal utuh. Jika filter statusnya `DRAFT` atau tidak ada jurnal POSTED yang cocok, kedua total bernilai `"0.00"`.
+
 Contoh request:
 
 ```http
@@ -291,7 +293,9 @@ Contoh response:
   "page": 1,
   "pageSize": 10,
   "draftCount": 1,
-  "postedCount": 0
+  "postedCount": 0,
+  "postedTotalDebit": "0.00",
+  "postedTotalCredit": "0.00"
 }
 ```
 

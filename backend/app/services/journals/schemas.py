@@ -159,6 +159,8 @@ class JournalPage(CamelModel):
     page_size: int
     draft_count: int
     posted_count: int
+    posted_total_debit: str = Field(description="Total debit jurnal POSTED sesuai filter sebelum paginasi.")
+    posted_total_credit: str = Field(description="Total kredit jurnal POSTED sesuai filter sebelum paginasi.")
 
 
 class CreateJournalBatchResponse(CamelModel):

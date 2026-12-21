@@ -41,13 +41,18 @@ export interface JournalListQuery {
   pageSize: number;
 }
 
-export interface PaginatedJournalResult {
-  items: Journal[];
+export interface JournalSummary {
   total: number;
-  page: number;
-  pageSize: number;
   draftCount: number;
   postedCount: number;
+  postedTotalDebit: string;
+  postedTotalCredit: string;
+}
+
+export interface PaginatedJournalResult extends JournalSummary {
+  items: Journal[];
+  page: number;
+  pageSize: number;
 }
 
 export interface AccountOption {

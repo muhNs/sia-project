@@ -6,6 +6,7 @@ import type { MockDatabase, StoredJournal } from '@/shared/mock/store';
 import { minorToDecimal, decimalToMinor, fromMinor, toMinor } from '@/shared/money';
 import { getAccountOptions } from '@/shared/api/accounts';
 import { requireMockUser } from '@/features/auth/api/auth.api';
+import { getPostedJournalTotals } from '../journal.helpers';
 import { validateJournal } from '../journal.validation';
 import type {
   AccountOption,
@@ -46,13 +47,8 @@ interface JournalApiResponse {
   lines: JournalLineApiResponse[];
 }
 
-interface JournalPageApiResponse {
+interface JournalPageApiResponse extends Omit<PaginatedJournalResult, 'items'> {
   items: JournalApiResponse[];
-  total: number;
-  page: number;
-  pageSize: number;
-  draftCount: number;
-  postedCount: number;
 }
 
 
@@ -192,12 +188,8 @@ export async function getJournals(
       signal,
     });
     return {
+      ...response.data,
       items: response.data.items.map(fromApiJournal),
-      total: response.data.total,
-      page: response.data.page,
-      pageSize: response.data.pageSize,
-      draftCount: response.data.draftCount,
-      postedCount: response.data.postedCount,
     };
   }
 
@@ -206,6 +198,7 @@ export async function getJournals(
   const db = readStore();
   const filtered = filterJournals(db.journals.map(journal => materialize(journal, db)), query);
   const draftCount = filtered.filter(journal => journal.status === 'DRAFT').length;
+  const { debit, credit } = getPostedJournalTotals(filtered);
   return {
     items: filtered.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
     total: filtered.length,
@@ -213,6 +206,8 @@ export async function getJournals(
     pageSize: query.pageSize,
     draftCount,
     postedCount: filtered.length - draftCount,
+    postedTotalDebit: minorToDecimal(debit),
+    postedTotalCredit: minorToDecimal(credit),
   };
 }
 

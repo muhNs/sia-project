@@ -6335,6 +6335,16 @@
           "postedCount": {
             "type": "integer",
             "title": "Postedcount"
+          },
+          "postedTotalDebit": {
+            "type": "string",
+            "title": "Postedtotaldebit",
+            "description": "Total debit jurnal POSTED sesuai filter sebelum paginasi."
+          },
+          "postedTotalCredit": {
+            "type": "string",
+            "title": "Postedtotalcredit",
+            "description": "Total kredit jurnal POSTED sesuai filter sebelum paginasi."
           }
         },
         "additionalProperties": false,
@@ -6345,7 +6355,9 @@
           "page",
           "pageSize",
           "draftCount",
-          "postedCount"
+          "postedCount",
+          "postedTotalDebit",
+          "postedTotalCredit"
         ],
         "title": "JournalPage"
       },

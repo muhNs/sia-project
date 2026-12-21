@@ -23,6 +23,7 @@ from app.database.models.enums import (
     UserRole,
 )
 from app.database.models.journal import (
+    POSTED_JOURNAL_FILTER,
     Journal,
     JournalCodeSequence,
     JournalDetail,
@@ -37,6 +38,8 @@ from app.services.journals.schemas import (
     JournalDraftPayload,
     JournalLineInput,
     JournalListQuery,
+    JournalPage,
+    JournalResponse,
 )
 
 
@@ -308,36 +311,42 @@ def _filter_conditions(query: JournalListQuery) -> list[ColumnElement[bool]]:
     return conditions
 
 
-def list_journals(
-    db: Session,
-    query: JournalListQuery,
-    scope: BranchScope,
-    *,
-    export_all: bool = False,
-) -> tuple[Sequence[Journal], int, int, int]:
-    conditions = [branch_condition(Journal.branch_id, scope), *_filter_conditions(query)]
-    total = db.scalar(select(func.count()).select_from(Journal).where(*conditions)) or 0
-    status_rows = db.execute(
-        select(Journal.status, func.count())
-        .where(*conditions)
-        .group_by(Journal.status)
-    ).all()
-    counts = {status: count for status, count in status_rows}
-    statement = (
+def _journal_listing(conditions: list[ColumnElement[bool]]):
+    return (
         select(Journal)
         .where(*conditions)
         .options(*_journal_options())
         .order_by(Journal.tanggal.desc(), Journal.id.desc())
     )
-    if not export_all:
-        statement = statement.offset((query.page - 1) * query.page_size).limit(query.page_size)
-    journals = db.scalars(statement).all()
-    return (
-        journals,
-        total,
-        counts.get(JournalStatus.DRAFT, 0),
-        counts.get(JournalStatus.POSTED, 0),
+
+
+def list_journals(db: Session, query: JournalListQuery, scope: BranchScope) -> JournalPage:
+    conditions = [branch_condition(Journal.branch_id, scope), *_filter_conditions(query)]
+    counts = dict(db.execute(
+        select(Journal.status, func.count()).where(*conditions).group_by(Journal.status)
+    ).all())
+    debit, credit = db.execute(
+        select(func.sum(JournalDetail.debit), func.sum(JournalDetail.kredit))
+        .select_from(Journal)
+        .join(Journal.details)
+        .where(*conditions, POSTED_JOURNAL_FILTER)
+    ).one()
+    statement = _journal_listing(conditions).offset((query.page - 1) * query.page_size).limit(query.page_size)
+    return JournalPage(
+        items=[JournalResponse.from_journal(journal) for journal in db.scalars(statement)],
+        total=sum(counts.values()),
+        page=query.page,
+        page_size=query.page_size,
+        draft_count=counts.get(JournalStatus.DRAFT, 0),
+        posted_count=counts.get(JournalStatus.POSTED, 0),
+        posted_total_debit=format(debit or Decimal(0), ".2f"),
+        posted_total_credit=format(credit or Decimal(0), ".2f"),
     )
+
+
+def export_journals(db: Session, query: JournalListQuery, scope: BranchScope) -> Sequence[Journal]:
+    conditions = [branch_condition(Journal.branch_id, scope), *_filter_conditions(query)]
+    return db.scalars(_journal_listing(conditions)).all()
 
 
 def _existing_idempotency(

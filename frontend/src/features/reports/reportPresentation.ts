@@ -144,7 +144,7 @@ export function profitLossDocument(data: ProfitLossReport, showPercentage = true
     title: 'Laporan Laba Rugi',
     period: 'Periode ' + reportDate(data.dateFrom) + ' – ' + reportDate(data.dateTo),
     sections: profitLossSections(data),
-    totals: [{ label: 'Laba / Rugi Bersih', amountMinor: data.profitMinor }],
+    totals: [{ label: 'Laba Bersih', amountMinor: data.profitMinor }],
     percentageBase: showPercentage ? data.totalRevenueMinor : undefined,
   }
 }

@@ -145,7 +145,7 @@ async function verifyReports() {
   assert.ok(incomeCsv.includes('"Laba Kotor","",""'))
   assert.ok(incomeCsv.includes('"Total Penjualan","0.00","0%"'))
   assert.ok(incomeCsv.includes('"Total HPP","-60000.00","−12.000%"'))
-  assert.ok(incomeCsv.includes('"Laba / Rugi Bersih","60200.00","12.040%"'))
+  assert.ok(incomeCsv.includes('"Laba Bersih","60200.00","12.040%"'))
   assert.ok(incomeCsv.includes('Pemetaan belum lengkap (3 akun).'))
   assert.doesNotMatch(incomeCsv, /Akun Nol|Grup Tersembunyi|Subtotal Penghasilan lain|Laba Operasional|Laba Sebelum Pajak|"Total Beban"/)
   const balanceCsv = reportCsv(presentation.balanceSheetDocument(balance))
@@ -171,7 +171,7 @@ async function verifyReports() {
   const totalsOnlyCsv = reportCsv(presentation.profitLossDocument(await reports.getProfitLoss(period.dateFrom, asOf)))
   assert.doesNotMatch(totalsOnlyCsv, /Subtotal|0012|"Pendapatan"|"Beban"/)
   assert.ok(totalsOnlyCsv.includes('"Laba Kotor","",""'))
-  assert.ok(totalsOnlyCsv.includes('"Laba / Rugi Bersih","0.00",""'))
+  assert.ok(totalsOnlyCsv.includes('"Laba Bersih","0.00",""'))
 
   const simple = {
     ...profitLoss, mappingIncomplete: false, unmappedAccountCount: 0,
@@ -189,7 +189,7 @@ async function verifyReports() {
   const simpleCsv = reportCsv(presentation.profitLossDocument(simpleReport))
   const expectedTotals = [
     '"Total Pendapatan","2000000.00","100%"', '"Laba Kotor","2000000.00","100%"',
-    '"Total Beban Operasional","700000.00","35%"', '"Laba / Rugi Bersih","1300000.00","65%"',
+    '"Total Beban Operasional","700000.00","35%"', '"Laba Bersih","1300000.00","65%"',
   ]
   const indexes = expectedTotals.map(value => simpleCsv.indexOf(value))
   assert.ok(indexes.every((index, position) => index > (indexes[position - 1] ?? -1)))

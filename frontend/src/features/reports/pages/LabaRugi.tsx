@@ -17,13 +17,9 @@ export function LabaRugi() {
   const [applied, setApplied] = useState(input)
   const [filterError, setFilterError] = useState('')
   const [showPercentage, setShowPercentage] = useState(true)
-  const [hideZeroAccounts, setHideZeroAccounts] = useState(false)
   const documentRef = useRef<HTMLElement>(null)
   const { data, ...state } = useProfitLoss(applied.from, applied.to)
-  const report = data && data.journalCount > 0 ? profitLossDocument(data) : null
-  const netSalesMinor = data?.subtotals?.find(
-    group => group.category === 'REVENUE' && group.reportGroup === 'PENJUALAN_BERSIH',
-  )?.amountMinor ?? null
+  const report = data && data.journalCount > 0 ? profitLossDocument(data, showPercentage) : null
   const output = data && report ? {
     report,
     documentRef,
@@ -77,11 +73,7 @@ export function LabaRugi() {
         <ProfitLossDocument
           report={report}
           documentRef={documentRef}
-          netSalesMinor={netSalesMinor}
-          showPercentage={showPercentage}
           onShowPercentageChange={setShowPercentage}
-          hideZeroAccounts={hideZeroAccounts}
-          onHideZeroAccountsChange={setHideZeroAccounts}
         />
       )}
     </main>

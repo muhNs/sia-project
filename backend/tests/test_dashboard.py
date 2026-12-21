@@ -88,7 +88,7 @@ class DashboardApiTests(TestCase):
                 ("1201", "Piutang Usaha", "ASSET", "ASET_LANCAR", "DEBIT"),
                 ("1301", "Persediaan", "ASSET", "ASET_LANCAR", "DEBIT"),
                 ("3101", "Modal", "EQUITY", "MODAL", "CREDIT"),
-                ("4101", "Penjualan Produk", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
+                ("4101", "Penjualan Produk", "REVENUE", "PENJUALAN", "CREDIT"),
                 ("4102", "Pendapatan Jasa", "REVENUE", "PENGHASILAN_LAIN", "CREDIT"),
                 ("4201", "Potongan", "REVENUE", "PENGHASILAN_OPERASIONAL_LAIN", "DEBIT"),
                 ("5101", "Harga Pokok Penjualan", "EXPENSE", "HPP", "DEBIT"),
@@ -168,11 +168,17 @@ class DashboardApiTests(TestCase):
             for row in dashboard[widget]["items"]
         }
         self.assertEqual(chart_groups, report_groups)
-        cash_assets = sum(Decimal(row["amount"]) for row in balance["assets"] if row["accountCode"] in {"1101", "1102"})
-        self.assertEqual(Decimal(kpis["cashBalance"]["value"]), cash_assets)
         self.assertEqual((balance["totalAssets"], balance["totalEquity"]), ("160000.00", "160000.00"))
-        ledger = self.read("/api/v1/ledger", {"accountCode": "1102", **filters})
-        self.assertEqual(ledger["summary"]["closingBalance"], dashboard["topAccounts"]["items"][0]["amount"])
+        cash_balances = {
+            code: self.read("/api/v1/ledger", {"accountCode": code, **filters})["summary"]["closingBalance"]
+            for code in ("1101", "1102")
+        }
+        self.assertEqual(Decimal(kpis["cashBalance"]["value"]), sum(map(Decimal, cash_balances.values())))
+        self.assertEqual(dashboard["topAccounts"]["items"][0]["amount"], cash_balances["1102"])
+        self.assertEqual(balance["assets"][-1], {
+            "accountCode": None, "accountName": "Saldo Akun Nonaktif", "reportGroup": "ASET_LANCAR",
+            "amount": cash_balances["1102"],
+        })
 
         points = dashboard["cashFlow"]["points"]
         self.assertEqual((len(points), points[0]["period"], dashboard["cashFlow"]["basis"]),
@@ -220,7 +226,7 @@ class DashboardApiTests(TestCase):
         self.assertEqual(dashboard["revenueBreakdown"]["selectedGroupId"], None)
         self.assertEqual(dashboard["kpis"]["totalRevenue"]["value"], "125000.00")
         [sale] = dashboard["recentTransactions"]["items"]
-        self.assertEqual(sale["categories"], ["EXPENSE.HPP", "REVENUE.PENJUALAN_BERSIH"])
+        self.assertEqual(sale["categories"], ["EXPENSE.HPP", "REVENUE.PENJUALAN"])
         self.assertEqual(sale["journalId"], self.sale)
         limited = self.read(params={**OCTOBER, "transactionLimit": 1})
         self.assertEqual(limited["metadata"]["transactionMatchCount"], 4)

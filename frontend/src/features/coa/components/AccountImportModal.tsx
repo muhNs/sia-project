@@ -65,7 +65,7 @@ export function AccountImportModal({ onClose, onSuccess }: AccountImportModalPro
     >
       <form id={`${id}-form`} aria-label="Unggah file akun" onSubmit={(event) => void handleSubmit(event)}>
         <div id={`${id}-help`} className="mb-4 space-y-2 rounded-lg bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-          <a className="text-indigo-700 underline" href={'data:text/csv;charset=utf-8,' + encodeURIComponent('TYPE,KODE,AKUN,REPORT_GROUP,SUBKATEGORI\r\nAset,1700,Peralatan,ASET_TIDAK_LANCAR,\r\n')} download="template-coa.csv">Unduh template CSV</a>
+          <a className="text-indigo-700 underline" href={'data:text/csv;charset=utf-8,' + encodeURIComponent('TYPE,KODE,AKUN,REPORT_GROUP,SUBKATEGORI\r\nAset,1700,Peralatan,ASET_TIDAK_LANCAR,\r\nPendapatan,4101,Penjualan,PENJUALAN,\r\n')} download="template-coa.csv">Unduh template CSV</a>
           <p>Kolom wajib <strong>TYPE</strong>, <strong>KODE</strong>, <strong>AKUN</strong>, dan <strong>REPORT_GROUP</strong>. Kolom <strong>SUBKATEGORI</strong> opsional.</p>
           <p>Kategori: Aset, Liabilitas, Ekuitas, Income/Pendapatan, atau Cost/Beban/Biaya. Simpan kode dengan nol awal sebagai teks di Excel. CSV menggunakan UTF-8 dengan pemisah koma atau titik koma.</p>
           <p>Jika ada kesalahan atau konflik data, seluruh impor dibatalkan.</p>

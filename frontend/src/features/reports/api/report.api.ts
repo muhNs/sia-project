@@ -6,9 +6,9 @@ import { calculateBalanceSheet, calculateProfitLoss, validateReportDate } from '
 import type { BalanceSheetReport, ProfitLossReport, ReportRow, ReportSubtotal } from '../types/report.types'
 
 interface AccountDto {
-  accountCode: string
+  accountCode: string | null
   accountName: string
-  reportGroup: string
+  reportGroup: ReportSubtotal['reportGroup']
   amount: string
 }
 

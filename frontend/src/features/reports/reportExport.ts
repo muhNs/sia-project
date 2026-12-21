@@ -1,7 +1,17 @@
 import { csvCell, csvDocument, csvTextCell } from '@/shared/csv'
-import { reportDecimal, type ReportDocumentData } from './reportPresentation'
+import { reportDecimal, reportPercentage, type ReportDocumentData } from './reportPresentation'
+import type { ReportAmountMinor } from './types/report.types'
 
-export function reportCsv({ heading, title, period, branch, sections, totals, balanceStatus, mappingWarning }: ReportDocumentData): string {
+export function reportCsv({ heading, title, period, branch, sections, totals, balanceStatus, mappingWarning, percentageBase }: ReportDocumentData): string {
+  const columns = ['Kode Akun', 'Nama Akun', 'Nominal']
+  if (percentageBase !== undefined) columns.push('% Pendapatan')
+
+  function amountCells(amountMinor: ReportAmountMinor | null) {
+    const cells = [csvCell(reportDecimal(amountMinor))]
+    if (percentageBase !== undefined) cells.push(csvCell(reportPercentage(amountMinor, percentageBase)))
+    return cells
+  }
+
   const rows = [
     [csvTextCell(heading)],
     ...(branch ? [[csvCell('Cabang'), csvTextCell(branch.code + ' · ' + branch.name)]] : []),
@@ -9,22 +19,23 @@ export function reportCsv({ heading, title, period, branch, sections, totals, ba
     [csvCell(period)],
     [csvCell('Satuan'), csvCell('Rupiah')],
     [],
-    ['Kode Akun', 'Nama Akun', 'Nominal'].map(csvCell),
+    columns.map(csvCell),
   ]
 
   for (const section of sections) {
+    if (section.categoryHeading) rows.push([csvCell(section.categoryHeading)])
     if (section.title) rows.push([csvCell(section.title)])
     for (const row of section.rows) {
-      rows.push([csvTextCell(row.code, true), csvTextCell(row.name), csvCell(reportDecimal(row.amountMinor))])
+      rows.push([csvTextCell(row.code, true), csvTextCell(row.name), ...amountCells(row.amountMinor)])
     }
     for (const amount of section.totals) {
-      rows.push([csvCell(''), csvCell(amount.label), csvCell(reportDecimal(amount.amountMinor))])
+      rows.push([csvCell(''), csvCell(amount.label), ...amountCells(amount.amountMinor)])
     }
     rows.push([])
   }
 
   for (const { label, amountMinor } of totals) {
-    rows.push([csvCell(''), csvCell(label), csvCell(reportDecimal(amountMinor))])
+    rows.push([csvCell(''), csvCell(label), ...amountCells(amountMinor)])
   }
   if (mappingWarning) rows.push([csvCell(''), csvCell(mappingWarning)])
   if (balanceStatus) rows.push([csvCell(''), csvCell('Status Neraca'), csvCell(balanceStatus)])

@@ -20,7 +20,7 @@ interface AccountFormModalProps {
 }
 
 interface FormState {
-  reportGroup: string;
+  reportGroup: CreateAccountRequest['reportGroup'] | '';
   code: string;
   name: string;
   group: AccountGroup;
@@ -86,6 +86,7 @@ export function AccountFormModal({
 
     await onSubmit({
       ...form,
+      reportGroup: form.reportGroup,
       code,
       name,
       subcategory: form.subcategory.trim() || null,
@@ -122,7 +123,9 @@ export function AccountFormModal({
 
             <label className="flex min-w-0 flex-col gap-[5px] text-xs font-semibold">
               <span>Report Group *</span>
-              <select required value={form.reportGroup} onChange={(event) => patch({ reportGroup: event.target.value })}
+              <select required value={form.reportGroup} onChange={(event) => patch({
+                reportGroup: reportGroups.find((item) => item.value === event.target.value)?.value ?? '',
+              })}
                 className="h-10 min-w-0 rounded-lg border border-slate-300 px-2.5 text-sm font-normal">
                 <option value="">Pilih Report Group</option>
                 {reportGroups.filter((item) => item.kategori_akun === form.group).map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}

@@ -51,7 +51,7 @@ class BalanceSheetQuery(ReportModel):
 
 
 class ReportAccount(ReportModel):
-    account_code: str
+    account_code: str | None = Field(description="Kode akun. Null untuk baris agregat Saldo Akun Nonaktif.")
     account_name: str
     report_group: ReportGroupValue
     amount: ReportAmount
@@ -68,7 +68,9 @@ class ReportResponse(ReportModel):
     branch: BranchSummary
     currency: Literal["IDR"] = "IDR"
     journal_count: int
-    subtotals: list[ReportSubtotal]
+    subtotals: list[ReportSubtotal] = Field(
+        description="Grup yang memiliki saldo akun nonnol. Subtotal dapat bernilai nol jika saldo saling mengimbangi."
+    )
     mapping_incomplete: bool
     unmapped_account_count: int
 

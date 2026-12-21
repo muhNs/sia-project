@@ -54,7 +54,7 @@ class CoaImportTests(unittest.TestCase):
 
     def test_excel_80_accounts_and_idempotent_upload(self):
         categories = ["Aset", "Liabilitas", "Ekuitas", "Income", "Cost"]
-        groups = ["Aset Lancar", "Liabilitas Jangka Pendek", "Ekuitas Lain", "Penjualan Bersih", "HPP / COGS"]
+        groups = ["Aset Lancar", "Liabilitas Jangka Pendek", "Ekuitas Lain", "Penjualan", "HPP / COGS"]
         rows = [[" TYPE ", " KODE ", " AKUN ", "Grup Laporan"]]
         for index in range(80):
             code = 1000 + index
@@ -80,6 +80,8 @@ class CoaImportTests(unittest.TestCase):
                 with self.subTest(category=category):
                     account = account_by_code(db, str(1000 + index))
                     self.assertEqual((account.kategori_akun, account.saldo_normal), (category, balance))
+                    if category == AccountCategory.REVENUE:
+                        self.assertEqual(account.report_group, "PENJUALAN")
         self.assertEqual(prive.kategori_akun, AccountCategory.EQUITY)
         self.assertEqual(prive.saldo_normal, NormalBalance.DEBIT)
         self.assertEqual(ordinary_equity.saldo_normal, NormalBalance.CREDIT)
@@ -107,6 +109,14 @@ class CoaImportTests(unittest.TestCase):
         self.assertEqual(result.created, 3)
         self.assertEqual([account.kode_akun for account in accounts], ["0011", "0012", "0013"])
         self.assertEqual([account.kategori_akun for account in accounts], [AccountCategory.REVENUE, AccountCategory.EXPENSE, AccountCategory.EXPENSE])
+
+    def test_csv_accepts_sales_code(self):
+        content = b"TYPE,KODE,AKUN,REPORT_GROUP\nPendapatan,4101,Penjualan,PENJUALAN\n"
+        with Session(self.engine, autoflush=False) as db:
+            result = import_accounts(db, "penjualan.csv", content)
+            account = account_by_code(db, "4101")
+            self.assertEqual((account.kategori_akun, account.report_group), (AccountCategory.REVENUE, "PENJUALAN"))
+        self.assertEqual((result.created, result.skipped), (1, 0))
 
     def test_physical_row_after_quoted_newline_and_atomic_validation(self):
         content = b'TYPE,KODE,AKUN,REPORT_GROUP\nAset,0011,"Kas\nUtama",ASET_LANCAR\nUnknown,0012,Salah,ASET_LANCAR\n'
@@ -138,7 +148,7 @@ class CoaImportTests(unittest.TestCase):
         cases = [
             ("legacy.csv", b"TYPE,KODE,AKUN\nAset,1001,Kas\n", "REPORT_GROUP"),
             ("empty-group.csv", b"TYPE,KODE,AKUN,REPORT_GROUP\nAset,1001,Kas,\n", "REPORT_GROUP"),
-            ("invalid-group.csv", b"TYPE,KODE,AKUN,REPORT_GROUP\nAset,1001,Kas,PENJUALAN_BERSIH\n", "REPORT_GROUP"),
+            ("invalid-group.csv", b"TYPE,KODE,AKUN,REPORT_GROUP\nAset,1001,Kas,PENJUALAN\n", "REPORT_GROUP"),
             ("sentinel.csv", b"TYPE,KODE,AKUN,REPORT_GROUP\nAset,1001,Kas,BELUM_DIPETAKAN\n", "REPORT_GROUP"),
             ("missing.csv", b"TYPE,KODE\nAset,1001\n", "AKUN"),
             ("duplicate.csv", b"TYPE,KODE,AKUN,REPORT_GROUP,Nama Akun\nAset,1001,Kas,ASET_LANCAR,Kas\n", "AKUN"),

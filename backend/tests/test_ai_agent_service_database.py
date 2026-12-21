@@ -94,7 +94,7 @@ class DatabaseServiceTests(unittest.TestCase):
                 ("1201", "Persediaan", AccountCategory.ASSET, NormalBalance.DEBIT, ReportGroup.ASET_LANCAR),
                 ("2001", "Utang", AccountCategory.LIABILITY, NormalBalance.CREDIT, ReportGroup.LIABILITAS_JANGKA_PENDEK),
                 ("3101", "Modal", AccountCategory.EQUITY, NormalBalance.CREDIT, ReportGroup.MODAL),
-                ("4001", "Pendapatan Jasa", AccountCategory.REVENUE, NormalBalance.CREDIT, ReportGroup.PENJUALAN_BERSIH),
+                ("4001", "Pendapatan Jasa", AccountCategory.REVENUE, NormalBalance.CREDIT, ReportGroup.PENJUALAN),
                 ("5001", "HPP", AccountCategory.EXPENSE, NormalBalance.DEBIT, ReportGroup.HPP),
                 ("6001", "Beban Listrik", AccountCategory.EXPENSE, NormalBalance.DEBIT, ReportGroup.BEBAN_OPERASIONAL),
             ):

@@ -1,87 +1,154 @@
-# API Laporan Laba Rugi dan Neraca
+# Panduan frontend untuk Laba Rugi dan Neraca
 
-| Metode dan path | Parameter wajib |
-| --- | --- |
-| `GET /api/v1/reports/profit-loss` | `dateFrom`, `dateTo` |
-| `GET /api/v1/reports/balance-sheet` | `asOf` |
+Gunakan `subtotals` sebagai daftar grup yang akan ditampilkan. Ambil baris dari daftar kategori yang sesuai dan gunakan nominal dari respons untuk semua subtotal, total, dan indikator laporan. Tujuannya agar layar, CSV, dan PDF menyajikan laporan yang sama.
 
-Kedua endpoint memakai cookie akses aplikasi dan menerima peran `ACCOUNTANT` serta `ADMIN`, sesuai izin baca Buku Besar. Skema respons terdaftar di `/openapi.json`. Parameter memakai tanggal kalender `YYYY-MM-DD`. Laba Rugi mencakup tanggal awal dan akhir, sedangkan Neraca mencakup seluruh tanggal sampai dengan `asOf`.
+## Request dan cakupan cabang
 
-Atur `BUSINESS_NAME` di `.env` untuk identitas `entity`. Jika variabel belum diatur, API memakai `APP_NAME`. Mata uang laporan adalah `IDR`.
-
-| HTTP | Kondisi | Penanganan di frontend |
+| Laporan | Endpoint | Filter tanggal |
 | --- | --- | --- |
-| `200` | Laporan berhasil. Periode kosong mengembalikan daftar kosong dan total `"0.00"`. | Render hasil. Tampilkan keadaan kosong jika `journalCount === 0`. |
-| `401` | Cookie akses hilang, tidak valid, atau sesi kedaluwarsa. | Gunakan alur login jika pembaruan sesi gagal. |
-| `403` | Peran pengguna tidak memiliki izin. | Tampilkan pesan izin dari API. |
-| `409` | Kode akun pada jurnal tidak ditemukan atau kategori utama akun tidak dikenal. | Tampilkan pesan `detail` agar konflik data dapat diperiksa. |
-| `422` | Parameter hilang, tanggal tidak valid, atau `dateFrom` melebihi `dateTo`. | Tampilkan pesan validasi dari `detail[].msg` dan biarkan pengguna memperbaiki filter. |
+| Laba Rugi | `GET /api/v1/reports/profit-loss` | `dateFrom`, `dateTo`, keduanya inklusif |
+| Neraca | `GET /api/v1/reports/balance-sheet` | `asOf`, posisi kumulatif hingga tanggal tersebut |
 
-## Cakupan dan rekonsiliasi
+Tanggal memakai `YYYY-MM-DD`. ADMIN mengirim `branchId` numerik positif untuk satu cabang. ACCOUNTANT dapat mengosongkan parameter dan memakai cabang sesi, atau mengirim ID cabangnya sendiri. Gunakan `branch.name` dan `branch.code` dari respons pada dokumen dan ekspor. Pertahankan pemisahan request per cabang dan tanggal yang sudah ada di `useReports.ts`.
 
-- Sumber laporan adalah detail jurnal `POSTED` pada pembukuan yang sama dengan Buku Besar, termasuk akun yang kini `INACTIVE`. Usulan AI masuk laporan setelah jurnalnya diposting.
-- Laba Rugi menghitung `journalCount` dari jurnal unik yang memiliki detail pendapatan atau beban dalam rentang laporan. Neraca menghitung jurnal unik yang memiliki detail sampai tanggal posisi, termasuk jurnal `OPENING` yang berlaku.
-- `reportGroup` berasal dari kategori dan nilai `subkategori_akun`. Kode pos seperti `ASET_LANCAR` dan `HPP` dapat digunakan sebagai nilai subkategori. Label yang tercakup dalam pemetaan, seperti `Aset Lancar` dan `Harga Pokok Penjualan`, berlaku juga. Akun dengan subkategori kosong atau di luar pemetaan masuk `BELUM_DIPETAKAN` dan tetap berkontribusi pada total.
-- `grossProfit` dan `operatingProfit` bernilai `null` jika tidak ada aktivitas Penjualan Bersih atau HPP, atau ada saldo pendapatan atau beban nonnol yang belum terpetakan. Akun dengan aktivitas dan saldo neto nol tetap muncul dalam rincian.
-- Rekonsiliasi memakai debit dikurangi kredit di Buku Besar, termasuk saldo awal dan mutasi untuk posisi kumulatif. Balik tanda neto tersebut untuk mencocokkan saldo penyajian liabilitas, ekuitas, dan pendapatan.
-- `recordedEquity` dan baris `equity` memuat saldo akun ekuitas CoA. `unclosedEarnings` memuat sisa pendapatan dikurangi beban kumulatif dan sudah ditambahkan satu kali dalam `totalEquity`.
+Gunakan `publicApi` dari `@/lib/http` untuk sesi berbasis cookie. Jika base URL sudah memuat `/api/v1`, panggil path relatif seperti `/reports/profit-loss`. Untuk backend lokal, arahkan `VITE_API_BASE_URL` ke `http://127.0.0.1:8000/api/v1`, set `VITE_USE_MOCK_API=false`, dan pastikan origin frontend tercantum di CORS backend. [Autentikasi dan sesi](API_AUTH.md)
 
-Model jurnal saat ini menyediakan `GENERAL` dan `OPENING`. Penyesuaian, penutupan, atau pembalik yang diposting sebagai `GENERAL` mengikuti tanggal dan kategori akun sebagaimana mutasi biasa. Laba Rugi dapat berubah jika periode yang dipilih mencakup penutupan manual atau pembalik penutupan. Neraca tetap menghitung pemindahan saldo tersebut pada tanggal efektifnya. Untuk data migrasi, cocokkan saldo jurnal pembuka dengan saldo penutup sistem lama dan periksa apakah mutasi yang sudah diringkas juga diimpor sebagai jurnal terpisah.
+## Kontrak visibilitas
 
-## Contoh respons aktual
+| Kondisi pada respons | Perlakuan di frontend |
+| --- | --- |
+| Grup ada di `subtotals` | Render grup dan subtotal dari API. Pasangkan dengan baris berdasarkan `category` dan `reportGroup`. |
+| Grup absen dari `subtotals` | Lewati judul, subtotal, dan pemisah untuk grup tersebut. |
+| Subtotal `"0.00"` | Render sebagai nol. Grup ini tetap relevan karena ada saldo akun nonnol yang saling mengimbangi. |
+| Subtotal ada, daftar baris grup kosong | Kondisi ini bisa terjadi jika semua saldo nonnol berasal dari akun nonaktif dan nilai agregatnya nol. Pertahankan judul statis dan subtotal pada grup utama. Format ringkas Laba Rugi melewati grup tambahan jika subtotal nol dan tidak ada rincian yang terlihat. |
+| Baris dengan `accountCode: null` | Tampilkan nama dari API, `Saldo Akun Nonaktif`, dan nominal bertanda. Kosongkan kolom kode dan tampilkan baris sebagai teks biasa. |
+| `reportGroup: "BELUM_DIPETAKAN"` | Tampilkan dalam kategori asal, misalnya “Belum dipetakan · Beban”. Kode ini bisa muncul pada beberapa kategori dalam satu laporan. |
+| `mappingIncomplete: true` | Tampilkan peringatan beserta `unmappedAccountCount`. Angka tersebut menghitung akun bersaldo nonnol dan bisa lebih besar daripada jumlah baris yang terlihat. |
 
-Contoh berikut berasal dari pengujian HTTP dengan saldo awal 31 Oktober dan satu penjualan pada 1 November 2026.
+Backend memakai detail jurnal `POSTED` dan `report_group` dari CoA cabang terpilih. Akun bersaldo nol disaring pada backend. Saldo akun nonaktif tetap dihitung dan ditampilkan sebagai satu baris agregat per kategori dan grup jika nilai agregatnya nonnol. `journalCount` Laba Rugi menghitung jurnal unik dengan detail pendapatan atau beban dalam periode. Pada Neraca, hitungan mencakup jurnal dengan detail hingga tanggal posisi, termasuk jurnal saldo awal.
 
-### Laba Rugi
+| Laporan | Pemetaan `category` ke daftar akun | Total dan indikator dari API |
+| --- | --- | --- |
+| Laba Rugi | `REVENUE` → `revenue`, `EXPENSE` → `expenses` | `totalRevenue`, `totalExpenses`, `grossProfit`, `operatingProfit`, `profitBeforeTax`, `profit` |
+| Neraca | `ASSET` → `assets`, `LIABILITY` → `liabilities`, `EQUITY` → `equity` | `totalAssets`, `totalLiabilities`, `recordedEquity`, `unclosedEarnings`, `totalEquity`, `liabilitiesAndEquity`, `difference`, `isBalanced` |
 
-`GET /api/v1/reports/profit-loss?dateFrom=2026-11-01&dateTo=2026-11-30`
+Nominal dikirim sebagai string desimal IDR dengan tanda, misalnya `"-15000.25"`. Gunakan `decimalToMinor` yang sudah tersedia untuk konversi eksak ke `bigint` dan formatter laporan yang ada untuk tampilan. Pertahankan `null` pada metrik laba sebagai nilai yang belum tersedia dan tampilkan “—”. Nominal `"0.00"` tetap ditampilkan sebagai nol. Pada Neraca, `unclosedEarnings` bisa ditampilkan sebagai komponen ekuitas karena backend sudah memasukkannya ke `totalEquity`.
+
+## Perubahan di kode frontend
+
+| Lokasi di `src/features/reports` | Perubahan |
+| --- | --- |
+| `api/report.api.ts`, `types/report.types.ts` | Ubah `AccountDto.accountCode` dan `ReportRow.code` menjadi `string \| null`. Teruskan kode asli, nama, grup dan nominal lewat `mapRow`. Pertahankan kode seperti `"0012"` sebagai string. |
+| `reportPresentation.ts` | Kelompokkan rincian menurut kategori dan `reportGroup`. Format Laba Rugi menempatkan subtotal setelah rincian masing-masing grup, Laba Kotor setelah HPP, dan Laba / Rugi Bersih di akhir. Jika ada penghasilan tambahan, subtotal penjualan diberi label Total Penjualan. |
+| `pages/LabaRugi.tsx`, `components/ProfitLossDocument.tsx` | Gunakan `totalRevenue` sebagai pembagi kolom “% Pendapatan”. Tampilkan “—” jika pembagi nol atau nominal baris `null`. Opsi persentase berlaku pada layar, PDF, dan CSV. |
+| `components/ReportDocument.tsx`, `components/ProfitLossDocument.tsx` | Gunakan kunci stabil untuk baris agregat dan periksa `row.code === null` saat menampilkan kode. Di Neraca, sel kode agregat kosong. Di Laba Rugi, tampilkan nama tanpa elemen kode. Pertahankan perataan nominal dan tanda minus. |
+| `reportExport.ts`, `components/ReportToolbar.tsx` | Gunakan `ReportDocumentData` yang sama untuk layar dan CSV, dan DOM laporan yang sama untuk cetak/PDF. `csvTextCell(row.code, true)` sudah menghasilkan sel kosong untuk `null` dan mempertahankan nol di depan kode asli. Ekspor agregat sebagai satu baris. |
+
+### Membentuk grup dan kunci baris
+
+Contoh ini menerima `ReportSubtotal` dan `ReportRow` setelah keduanya dipetakan dari DTO. Hasilnya dapat dipakai dalam `profitLossDocument` dan `balanceSheetDocument` bersama label serta blok total yang sudah ada.
+
+```ts
+import type { ReportCategory, ReportRow, ReportSubtotal } from './types/report.types'
+
+type RowsByCategory = Partial<Record<ReportCategory, readonly ReportRow[]>>
+
+export function groupReportRows(
+  subtotals: readonly ReportSubtotal[],
+  rowsByCategory: RowsByCategory,
+) {
+  return subtotals.map((subtotal) => {
+    const { category, reportGroup } = subtotal
+    const rows = rowsByCategory[category] ?? []
+    return {
+      key: `${category}:${reportGroup}`,
+      rows: rows.filter((row) => row.reportGroup === reportGroup),
+      subtotal,
+    }
+  })
+}
+
+export function reportRowKey(sectionKey: string, row: ReportRow): string {
+  return row.code === null
+    ? `${sectionKey}:inactive`
+    : `${sectionKey}:account:${row.code}`
+}
+```
+
+Untuk Laba Rugi, isi `rowsByCategory` dengan `{ REVENUE: data.revenue, EXPENSE: data.expenses }`. Untuk Neraca, isi dengan `{ ASSET: data.assets, LIABILITY: data.liabilities, EQUITY: data.equity }`. Frontend memakai nominal dari API. `operatingProfit` dan `profitBeforeTax` tetap tersedia untuk integrasi API.
+
+`subtotals: []` adalah respons API yang sah. Saat membedakan hasil API dan mode mock lama, cek keberadaan field (`data.subtotals !== undefined`). Jika fixture mock masih diperlukan untuk menguji tampilan terkini, tambahkan `subtotals` dan baris agregat pada fixture.
+
+## Keadaan layar
+
+| Kondisi | Tampilan |
+| --- | --- |
+| Request sedang berjalan | Tampilkan keadaan memuat untuk filter yang diterapkan. |
+| `journalCount === 0` | Tampilkan pesan belum ada data pada periode atau tanggal posisi yang dipilih. |
+| `journalCount > 0` dan `subtotals: []` | Tampilkan total dan status laporan. Jika diperlukan, beri pesan “Tidak ada rincian akun dengan saldo nonnol.” |
+| `409` | Tampilkan `detail` dari API, misalnya konflik kategori, grup, atau data jurnal. |
+| `401`, `403`, `404`, atau `422` | Pakai penanganan yang ada untuk sesi, izin, cabang tidak ditemukan, atau validasi filter. |
+
+## Contoh respons Laba Rugi
+
+`GET /api/v1/reports/profit-loss?branchId=1&dateFrom=2026-11-01&dateTo=2026-11-30`
+
+Fixture ini memuat akun HPP yang dinonaktifkan setelah jurnalnya diposting. Sebelum pembaruan, detail akun `5101` dan grup kosong ikut dikirim. Respons sekarang berisi dua grup dengan laba bersih tetap `40000.00`.
 
 ```json
 {
   "entity": "Perusahaan Contoh",
+  "branch": {"id": 1, "code": "TEST", "name": "Test Branch"},
   "currency": "IDR",
   "journalCount": 1,
   "subtotals": [
-    {"category": "REVENUE", "reportGroup": "PENJUALAN_BERSIH", "amount": "100000.00"},
+    {"category": "REVENUE", "reportGroup": "PENJUALAN", "amount": "100000.00"},
     {"category": "EXPENSE", "reportGroup": "HPP", "amount": "60000.00"}
   ],
+  "mappingIncomplete": false,
+  "unmappedAccountCount": 0,
   "dateFrom": "2026-11-01",
   "dateTo": "2026-11-30",
   "revenue": [
-    {"accountCode": "4101", "accountName": "Penjualan", "reportGroup": "PENJUALAN_BERSIH", "amount": "100000.00"}
+    {"accountCode": "4101", "accountName": "Penjualan", "reportGroup": "PENJUALAN", "amount": "100000.00"}
   ],
   "expenses": [
-    {"accountCode": "5101", "accountName": "HPP", "reportGroup": "HPP", "amount": "60000.00"}
+    {"accountCode": null, "accountName": "Saldo Akun Nonaktif", "reportGroup": "HPP", "amount": "60000.00"}
   ],
   "totalRevenue": "100000.00",
   "totalExpenses": "60000.00",
   "grossProfit": "40000.00",
   "operatingProfit": "40000.00",
+  "profitBeforeTax": "40000.00",
   "profit": "40000.00"
 }
 ```
 
-### Neraca
+## Contoh respons Neraca
 
-`GET /api/v1/reports/balance-sheet?asOf=2026-11-30`
+`GET /api/v1/reports/balance-sheet?branchId=1&asOf=2026-11-30`
+
+Pada fixture yang sama, Persediaan bersaldo nol, Modal sudah nonaktif, dan Neraca seimbang pada `100000.00`. [Perbandingan respons sebelum dan sesudah](api/REST_API.md#visibilitas-laporan-keuangan)
 
 ```json
 {
   "entity": "Perusahaan Contoh",
+  "branch": {"id": 1, "code": "TEST", "name": "Test Branch"},
   "currency": "IDR",
   "journalCount": 2,
   "subtotals": [
     {"category": "ASSET", "reportGroup": "ASET_LANCAR", "amount": "100000.00"},
     {"category": "EQUITY", "reportGroup": "MODAL", "amount": "60000.00"}
   ],
+  "mappingIncomplete": false,
+  "unmappedAccountCount": 0,
   "asOf": "2026-11-30",
   "assets": [
-    {"accountCode": "0012", "accountName": "Kas", "reportGroup": "ASET_LANCAR", "amount": "100000.00"},
-    {"accountCode": "1201", "accountName": "Persediaan", "reportGroup": "ASET_LANCAR", "amount": "0.00"}
+    {"accountCode": "0012", "accountName": "Kas", "reportGroup": "ASET_LANCAR", "amount": "100000.00"}
   ],
   "liabilities": [],
   "equity": [
-    {"accountCode": "3101", "accountName": "Modal Pemilik", "reportGroup": "MODAL", "amount": "60000.00"}
+    {"accountCode": null, "accountName": "Saldo Akun Nonaktif", "reportGroup": "MODAL", "amount": "60000.00"}
   ],
   "totalAssets": "100000.00",
   "totalLiabilities": "0.00",
@@ -94,187 +161,15 @@ Contoh berikut berasal dari pengujian HTTP dengan saldo awal 31 Oktober dan satu
 }
 ```
 
-## Fetch dari frontend SIA
+Untuk rekonsiliasi manual, Buku Besar menyajikan detail debit dan kredit. Pada Neraca, gunakan saldo awal dan mutasi hingga tanggal posisi. Saldo penyajian aset dan beban memakai debit dikurangi kredit. Liabilitas, ekuitas, dan pendapatan memakai kredit dikurangi debit. Jurnal penyesuaian, penutupan, atau pembalik yang diposting sebagai `GENERAL` ikut dihitung sesuai tanggal dan kategori akun.
 
-### Konfigurasi dan autentikasi
+## Pemeriksaan setelah integrasi
 
-Untuk API lokal, gunakan konfigurasi berikut pada `.env` frontend lalu jalankan ulang Vite. Buka frontend di `http://127.0.0.1:5173` agar memakai hostname yang sama dengan API. Origin frontend perlu tercantum di `CORS_ORIGINS` backend.
+1. Muat kedua halaman dengan mode API. Ganti periode dan cabang, lalu cocokkan judul, data, dan identitas pada CSV serta PDF.
+2. Uji apakah saldo aktif bertanda positif dan negatif tampil. Uji agregat nonaktif bertanda negatif, kode kosong, dan grup tanpa akun.
+3. Uji subtotal nol dengan beberapa baris berlawanan tanda serta subtotal nol dengan daftar baris kosong. Judul grup dan subtotal harus tetap terlihat.
+4. Bedakan metrik laba `null` dari `"0.00"`. Untuk pendapatan atau beban belum terpetakan, cocokkan indikator dengan backend meski beberapa akun diwakili satu baris agregat.
+5. Cek status Neraca dan `difference` dari API. Pastikan Ekuitas Tercatat, Laba/Rugi Belum Ditutup, dan Total Ekuitas konsisten di layar dan ekspor.
+6. Jalankan `npm run build` dan `npm run lint` di frontend. Gunakan respons di panduan ini sebagai fixture adapter, komponen, dan ekspor.
 
-```dotenv
-VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1
-VITE_USE_MOCK_API=false
-```
-
-Masuk melalui halaman login dengan akun backend. Contoh memakai `publicApi` dari `@/lib/http`, yang mengirim cookie melalui `withCredentials: true`. Pada `401`, klien mencoba memperbarui sesi dan mengulang request sekali jika berhasil. Untuk GET laporan, kirim tanggal melalui `params` dan pakai path relatif karena base URL sudah memuat `/api/v1`. [Dokumentasi autentikasi](API_AUTH.md)
-
-### Adapter TypeScript
-
-Di `src/features/reports/types/report.types.ts`, gunakan tipe baris berikut. `accountId` tetap tersedia untuk data mock, sedangkan baris dari API memakai kode akun sebagai identitas.
-
-```ts
-export interface ReportRow {
-  accountId?: number
-  code: string
-  name: string
-  amountMinor: number
-  reportGroup?: string
-}
-```
-
-Gunakan contoh berikut di `src/features/reports/api/report.api.ts`. Mapper mempertahankan kode seperti `"0012"`, mengambil total dari backend, dan mengubah nominal bertanda ke satuan seperseratus rupiah. `toMinor` menangani konversi eksak dan memeriksa batas bilangan bulat aman. Tanda dikembalikan setelah konversi, sehingga `"-15000.00"` menjadi `-1500000`.
-
-```ts
-import { publicApi } from '@/lib/http'
-import { ENTITY_NAME, USE_MOCK_API } from '@/shared/config'
-import { readStore } from '@/shared/mock/store'
-import { toMinor } from '@/shared/money'
-import { calculateBalanceSheet, calculateProfitLoss, validateReportDate } from './reportCalculations'
-import type { BalanceSheetReport, ProfitLossReport, ReportRow, ReportSource } from '../types/report.types'
-
-type AccountDto = {
-  accountCode: string
-  accountName: string
-  reportGroup: string
-  amount: string
-}
-
-type SubtotalDto = {
-  category: ReportSource['accounts'][number]['group']
-  reportGroup: string
-  amount: string
-}
-
-type ReportDto = {
-  entity: string
-  currency: 'IDR'
-  journalCount: number
-  subtotals: SubtotalDto[]
-}
-
-type ProfitLossDto = ReportDto & {
-  dateFrom: string
-  dateTo: string
-  revenue: AccountDto[]
-  expenses: AccountDto[]
-  totalRevenue: string
-  totalExpenses: string
-  grossProfit: string | null
-  operatingProfit: string | null
-  profit: string
-}
-
-type BalanceSheetDto = ReportDto & {
-  asOf: string
-  assets: AccountDto[]
-  liabilities: AccountDto[]
-  equity: AccountDto[]
-  totalAssets: string
-  totalLiabilities: string
-  recordedEquity: string
-  unclosedEarnings: string
-  totalEquity: string
-  liabilitiesAndEquity: string
-  difference: string
-  isBalanced: boolean
-}
-
-type ReportMetadata = {
-  currency?: ReportDto['currency']
-  subtotals?: Array<Omit<SubtotalDto, 'amount'> & { amountMinor: number }>
-}
-
-type ProfitLossResult = ProfitLossReport & ReportMetadata & {
-  grossProfitMinor?: number | null
-  operatingProfitMinor?: number | null
-}
-
-function signedMinor(amount: string): number {
-  return amount.startsWith('-') ? -toMinor(amount.slice(1)) : toMinor(amount)
-}
-
-function mapRow(row: AccountDto): ReportRow {
-  return {
-    code: row.accountCode,
-    name: row.accountName,
-    reportGroup: row.reportGroup,
-    amountMinor: signedMinor(row.amount),
-  }
-}
-
-function mapMetadata(data: ReportDto) {
-  return {
-    entity: data.entity,
-    currency: data.currency,
-    journalCount: data.journalCount,
-    subtotals: data.subtotals.map(({ amount, ...group }) => ({
-      ...group,
-      amountMinor: signedMinor(amount),
-    })),
-  }
-}
-
-export async function getProfitLoss(
-  dateFrom: string,
-  dateTo: string,
-  signal?: AbortSignal,
-): Promise<ProfitLossResult> {
-  validateReportDate(dateFrom)
-  validateReportDate(dateTo)
-  if (dateFrom > dateTo) throw new Error('Tanggal mulai tidak boleh melebihi tanggal akhir.')
-  if (USE_MOCK_API) return calculateProfitLoss(readStore(), dateFrom, dateTo, ENTITY_NAME)
-
-  const { data } = await publicApi.get<ProfitLossDto>('/reports/profit-loss', {
-    params: { dateFrom, dateTo },
-    signal,
-  })
-  return {
-    ...mapMetadata(data),
-    dateFrom: data.dateFrom,
-    dateTo: data.dateTo,
-    revenue: data.revenue.map(mapRow),
-    expenses: data.expenses.map(mapRow),
-    totalRevenueMinor: signedMinor(data.totalRevenue),
-    totalExpensesMinor: signedMinor(data.totalExpenses),
-    grossProfitMinor: data.grossProfit === null ? null : signedMinor(data.grossProfit),
-    operatingProfitMinor: data.operatingProfit === null ? null : signedMinor(data.operatingProfit),
-    profitMinor: signedMinor(data.profit),
-  }
-}
-
-export async function getBalanceSheet(
-  asOf: string,
-  signal?: AbortSignal,
-): Promise<BalanceSheetReport & ReportMetadata> {
-  validateReportDate(asOf)
-  if (USE_MOCK_API) return calculateBalanceSheet(readStore(), asOf, ENTITY_NAME)
-
-  const { data } = await publicApi.get<BalanceSheetDto>('/reports/balance-sheet', {
-    params: { asOf },
-    signal,
-  })
-  return {
-    ...mapMetadata(data),
-    asOf: data.asOf,
-    assets: data.assets.map(mapRow),
-    liabilities: data.liabilities.map(mapRow),
-    equity: data.equity.map(mapRow),
-    totalAssetsMinor: signedMinor(data.totalAssets),
-    totalLiabilitiesMinor: signedMinor(data.totalLiabilities),
-    recordedEquityMinor: signedMinor(data.recordedEquity),
-    unclosedEarningsMinor: signedMinor(data.unclosedEarnings),
-    totalEquityMinor: signedMinor(data.totalEquity),
-    liabilitiesAndEquityMinor: signedMinor(data.liabilitiesAndEquity),
-    differenceMinor: signedMinor(data.difference),
-    isBalanced: data.isBalanced,
-  }
-}
-```
-
-### Hubungkan halaman laporan
-
-Halaman `LabaRugi.tsx` dan `Neraca.tsx` saat ini membaca data contoh dari `reportFixture.ts`. Untuk memuat data API, gunakan `useProfitLoss(applied.from, applied.to)` di Laba Rugi dan `useBalanceSheet(applied)` di Neraca. Keduanya tersedia di `src/features/reports/hooks/useReports.ts` dan menerima tanggal yang sudah diterapkan dari toolbar. Hook meneruskan `AbortSignal` ke adapter agar request lama dibatalkan saat filter berubah atau halaman ditutup.
-
-- Gunakan `loading`, `error`, dan `retry` dari hook. `publicApi` mengubah detail kesalahan FastAPI menjadi pesan yang dapat ditampilkan lewat `error`.
-- Gunakan `data.entity` serta baris dan total dari respons yang sama untuk tampilan, CSV, dan cetak. Komponen pratinjau saat ini menerima rupiah, sehingga konversi nilai pada batas tampilan, misalnya `{ code: row.code, name: row.name, amount: fromMinor(row.amountMinor) }`. `fromMinor` tersedia di `@/shared/money`.
-- Gunakan `row.code` sebagai kunci baris dan pasangan `category` serta `reportGroup` sebagai kunci subtotal. Tampilkan `grossProfitMinor` dan `operatingProfitMinor` jika memiliki nilai, termasuk `0`.
-- Pada Neraca, tampilkan `unclosedEarningsMinor` sebagai komponen ekuitas tersendiri. Gunakan `totalEquityMinor`, `liabilitiesAndEquityMinor`, `differenceMinor`, dan `isBalanced` dari respons untuk ringkasan dan status keseimbangan.
+Kontrak lengkap tersedia di [REST API](api/REST_API.md#operasi-reports) dan [OpenAPI](api/openapi.json).

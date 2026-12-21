@@ -20,7 +20,7 @@ REPORT_GROUPS = {
         ReportGroup.EKUITAS_LAIN: "Ekuitas Lain",
     },
     AccountCategory.REVENUE: {
-        ReportGroup.PENJUALAN_BERSIH: "Penjualan Bersih",
+        ReportGroup.PENJUALAN: "Penjualan",
         ReportGroup.PENGHASILAN_OPERASIONAL_LAIN: "Penghasilan Operasional Lain",
         ReportGroup.PENGHASILAN_LAIN: "Penghasilan Lain",
     },
@@ -39,7 +39,7 @@ REPORT_GROUP_ORDER = {group: index for index, group in enumerate((
     *REPORT_GROUPS[AccountCategory.ASSET],
     *REPORT_GROUPS[AccountCategory.LIABILITY],
     *REPORT_GROUPS[AccountCategory.EQUITY],
-    ReportGroup.PENJUALAN_BERSIH,
+    ReportGroup.PENJUALAN,
     ReportGroup.HPP,
     ReportGroup.PENGHASILAN_OPERASIONAL_LAIN,
     ReportGroup.BEBAN_OPERASIONAL,

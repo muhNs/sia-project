@@ -106,7 +106,7 @@ def engine(request):
                     ("1001", "Kas", "ASSET", "ASET_LANCAR", "DEBIT"),
                     ("1002", "Bank BCA", "ASSET", "ASET_LANCAR", "DEBIT"),
                     ("0012", "Kas Kecil", "ASSET", "ASET_LANCAR", "DEBIT"),
-                    ("4001", "Pendapatan Jasa", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
+                    ("4001", "Pendapatan Jasa", "REVENUE", "PENJUALAN", "CREDIT"),
                     ("6001", "Beban Listrik", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
                     ("6002", "Listrik Utilitas", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
                     ("6003", "Listrik Cabang", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),

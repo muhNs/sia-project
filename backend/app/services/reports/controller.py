@@ -29,10 +29,10 @@ def _http_errors() -> Iterator[None]:
 def get_profit_loss(query: Annotated[ProfitLossQuery, Query()], db: DbSession, actor: CurrentUser) -> ProfitLossResponse:
     branch = resolve_branch(db, actor, query.branch_id)
     with _http_errors():
-        return service.get_profit_loss(db, query, branch)
+        return service.get_profit_loss(db, query, branch, visible_only=True)
 
 
 def get_balance_sheet(query: Annotated[BalanceSheetQuery, Query()], db: DbSession, actor: CurrentUser) -> BalanceSheetResponse:
     branch = resolve_branch(db, actor, query.branch_id)
     with _http_errors():
-        return service.get_balance_sheet(db, query, branch)
+        return service.get_balance_sheet(db, query, branch, visible_only=True)

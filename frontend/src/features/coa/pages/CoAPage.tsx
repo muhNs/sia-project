@@ -19,6 +19,7 @@ import type {
   AccountImportResult,
   AccountListQuery,
   CreateAccountRequest,
+  ReportGroupOption,
 } from "../types/coa.types";
 
 const initialQuery: AccountListQuery = {
@@ -178,7 +179,7 @@ export function CoAPage() {
         />
       </div>
 
-      {modalOpen && !canCreate && selectedAccount && <AccountDetails account={selectedAccount} onClose={closeModal} />}
+      {modalOpen && !canCreate && selectedAccount && <AccountDetails account={selectedAccount} groups={groups} onClose={closeModal} />}
       {modalOpen && canCreate && (
         <AccountFormModal
           open
@@ -205,7 +206,7 @@ export function CoAPage() {
   );
 }
 
-function AccountDetails({ account, onClose }: { account: Account; onClose: () => void }) {
+function AccountDetails({ account, groups, onClose }: { account: Account; groups: ReportGroupOption[]; onClose: () => void }) {
   const load = useCallback((signal: AbortSignal) => getAccount(account.code, account.branchId, signal), [account.code, account.branchId]);
   const { data, error, loading, reload } = useApiRead(load);
   return <Modal open title={account.code + ' · ' + account.name} onClose={onClose} maxWidthClass="sm:max-w-lg">
@@ -213,7 +214,7 @@ function AccountDetails({ account, onClose }: { account: Account; onClose: () =>
     {error && <p role="alert" className="text-sm text-rose-700">{error} <button className="underline" onClick={reload}>Coba lagi</button></p>}
     {data && <dl className="grid grid-cols-2 gap-3 text-sm">
       <div><dt className="text-slate-500">Cabang</dt><dd>{data.branch?.name}</dd></div>
-      <div><dt className="text-slate-500">Report Group</dt><dd>{data.reportGroup ?? 'Belum dipetakan'}</dd></div>
+      <div><dt className="text-slate-500">Report Group</dt><dd>{groups.find((group) => group.value === data.reportGroup)?.label ?? data.reportGroup ?? 'Belum dipetakan'}</dd></div>
       <div><dt className="text-slate-500">Subkategori</dt><dd>{data.subcategory || '—'}</dd></div>
       <div><dt className="text-slate-500">Status</dt><dd>{data.status === 'ACTIVE' ? 'Aktif' : 'Nonaktif'}</dd></div>
     </dl>}

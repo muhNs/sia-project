@@ -4713,7 +4713,8 @@
               "$ref": "#/components/schemas/ReportSubtotal"
             },
             "type": "array",
-            "title": "Subtotals"
+            "title": "Subtotals",
+            "description": "Grup yang memiliki saldo akun nonnol. Subtotal dapat bernilai nol jika saldo saling mengimbangi."
           },
           "mappingIncomplete": {
             "type": "boolean",
@@ -7212,7 +7213,8 @@
               "$ref": "#/components/schemas/ReportSubtotal"
             },
             "type": "array",
-            "title": "Subtotals"
+            "title": "Subtotals",
+            "description": "Grup yang memiliki saldo akun nonnol. Subtotal dapat bernilai nol jika saldo saling mengimbangi."
           },
           "mappingIncomplete": {
             "type": "boolean",
@@ -7916,8 +7918,16 @@
       "ReportAccount": {
         "properties": {
           "accountCode": {
-            "type": "string",
-            "title": "Accountcode"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accountcode",
+            "description": "Kode akun. Null untuk baris agregat Saldo Akun Nonaktif."
           },
           "accountName": {
             "type": "string",
@@ -7960,7 +7970,7 @@
           "MODAL",
           "SALDO_LABA",
           "EKUITAS_LAIN",
-          "PENJUALAN_BERSIH",
+          "PENJUALAN",
           "PENGHASILAN_OPERASIONAL_LAIN",
           "PENGHASILAN_LAIN",
           "HPP",

@@ -28,7 +28,7 @@ interface AccountApiResponse {
   accountId: number;
   branchId: number;
   branch: Account['branch'];
-  report_group: string | null;
+  report_group: Account['reportGroup'];
   kode_akun: string;
   nama_akun: string;
   kategori_akun: AccountGroup;
@@ -47,7 +47,7 @@ interface AccountPageApiResponse {
 }
 
 interface AccountApiRequest {
-  report_group: string;
+  report_group: CreateAccountRequest['reportGroup'];
   kode_akun: string;
   nama_akun: string;
   kategori_akun: AccountGroup;

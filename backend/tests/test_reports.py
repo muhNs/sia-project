@@ -5,22 +5,22 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, literal, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.database.models.account import Account
-from app.database.models.auth_session import AuthSession
+from app.database.models.branch import Branch
 from app.database.models.enums import AccountStatus, JournalSource, JournalStatus, JournalType, UserRole
 from app.database.models.journal import Journal, JournalDetail
 from app.database.models.user import User
 from app.database.session import get_db
 from app.main import app
 from app.middleware.authentication import authenticate
-from tests.branch_fixtures import account_by_code, account_id, create_sqlite_schema
+from app.services.reports import service as reports
+from tests.branch_fixtures import account_by_code, create_sqlite_schema
 
 
 PROFIT_LOSS = "/api/v1/reports/profit-loss"
@@ -67,12 +67,13 @@ class ReportsApiTests(TestCase):
                 ("3101", "Modal Pemilik", "EQUITY", "MODAL", "CREDIT"),
                 ("3201", "Saldo Laba", "EQUITY", "SALDO_LABA", "CREDIT"),
                 ("3301", "Prive", "EQUITY", "EKUITAS_LAIN", "DEBIT"),
-                ("4101", "Penjualan", "REVENUE", "PENJUALAN_BERSIH", "CREDIT"),
-                ("4102", "Retur Penjualan", "REVENUE", "PENJUALAN_BERSIH", "DEBIT"),
+                ("4101", "Penjualan", "REVENUE", "PENJUALAN", "CREDIT"),
+                ("4102", "Retur Penjualan", "REVENUE", "PENJUALAN", "DEBIT"),
                 ("4201", "Pendapatan Operasional", "REVENUE", "PENGHASILAN_OPERASIONAL_LAIN", "CREDIT"),
                 ("4301", "Pendapatan Lain", "REVENUE", "PENGHASILAN_LAIN", "CREDIT"),
                 ("5101", "HPP", "EXPENSE", "HPP", "DEBIT"),
                 ("6101", "Beban Gaji", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
+                ("6102", "Beban Listrik", "EXPENSE", "BEBAN_OPERASIONAL", "DEBIT"),
                 ("7101", "Bunga", "EXPENSE", "BEBAN_KEUANGAN", "DEBIT"),
                 ("7102", "Beban Lain Terpetakan", "EXPENSE", "BEBAN_LAIN", "DEBIT"),
                 ("8101", "Pajak", "EXPENSE", "BEBAN_PAJAK_PENGHASILAN", "DEBIT"),
@@ -91,16 +92,19 @@ class ReportsApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
 
-    def journal(self, day, lines, *, kind=JournalType.GENERAL, status=JournalStatus.POSTED):
+    def journal(self, day, lines, *, kind=JournalType.GENERAL, status=JournalStatus.POSTED, branch_id=1):
         self.journal_sequence += 1
         with Session(self.engine) as db:
             journal = Journal(
-                branch_id=1,
+                branch_id=branch_id,
                 nomor_jurnal=f"REPORT-{self.journal_sequence}", tanggal=date.fromisoformat(day),
                 deskripsi="Fixture laporan", jenis_jurnal=kind, status=status,
                 sumber=JournalSource.MANUAL, created_by=2,
                 details=[
-                    JournalDetail(line_no=index, account_id=account_id(db, code), branch_id=1, debit=Decimal(debit), kredit=Decimal(credit))
+                    JournalDetail(
+                        line_no=index, account_id=account_by_code(db, code, branch_id).id, branch_id=branch_id,
+                        debit=Decimal(debit), kredit=Decimal(credit),
+                    )
                     for index, (code, debit, credit) in enumerate(lines, 1)
                 ],
             )
@@ -126,13 +130,33 @@ class ReportsApiTests(TestCase):
     def assert_totals(self, report, **values):
         self.assertEqual({key: report[key] for key in values}, values)
 
+    def test_panarama_profit_loss_before_and_after_hpp(self):
+        self.login()
+        self.journal("2026-11-01", [
+            ("0012", "2000000", "0"), ("4101", "0", "2000000"),
+            ("6101", "500000", "0"), ("6102", "200000", "0"), ("0012", "0", "700000"),
+        ])
+        report = self.report(PROFIT_LOSS, NOVEMBER)
+        self.assert_totals(report, totalRevenue="2000000.00", grossProfit="2000000.00",
+                           totalExpenses="700000.00", profit="1300000.00", mappingIncomplete=False)
+        self.assertEqual([(row["reportGroup"], row["amount"]) for row in report["subtotals"]], [
+            ("PENJUALAN", "2000000.00"), ("BEBAN_OPERASIONAL", "700000.00"),
+        ])
+        self.journal("2026-11-30", [("5101", "250000.25", "0"), ("0012", "0", "250000.25")])
+        report = self.report(PROFIT_LOSS, NOVEMBER)
+        self.assert_totals(report, totalRevenue="2000000.00", grossProfit="1749999.75",
+                           totalExpenses="950000.25", profit="1049999.75", journalCount=2)
+        self.assertEqual(report["subtotals"][1],
+                         {"category": "EXPENSE", "reportGroup": "HPP", "amount": "250000.25"})
+
     def test_base_fixture_and_historical_account_reconcile_with_ledger(self):
         self.login()
         self.base_journals()
+        profit_before = self.report(PROFIT_LOSS, NOVEMBER)
+        balance_before = self.report(BALANCE_SHEET, AS_OF)
         with Session(self.engine) as db:
-            account = account_by_code(db, "5101")
-            account.status = AccountStatus.INACTIVE
-            account.nama_akun = "Biaya Produk Terjual"
+            for code in ("5101", "3101", "1201"):
+                account_by_code(db, code).status = AccountStatus.INACTIVE
             db.commit()
 
         profit_loss = self.report(PROFIT_LOSS, NOVEMBER)
@@ -140,10 +164,10 @@ class ReportsApiTests(TestCase):
                            totalRevenue="100000.00", totalExpenses="60000.00", grossProfit="40000.00",
                            operatingProfit="40000.00", profit="40000.00", **NOVEMBER)
         self.assertEqual(profit_loss["expenses"], [
-            {"accountCode": "5101", "accountName": "Biaya Produk Terjual", "reportGroup": "HPP", "amount": "60000.00"}
+            {"accountCode": None, "accountName": "Saldo Akun Nonaktif", "reportGroup": "HPP", "amount": "60000.00"}
         ])
-        self.assertEqual([row for row in profit_loss["subtotals"] if Decimal(row["amount"])], [
-            {"category": "REVENUE", "reportGroup": "PENJUALAN_BERSIH", "amount": "100000.00"},
+        self.assertEqual(profit_loss["subtotals"], [
+            {"category": "REVENUE", "reportGroup": "PENJUALAN", "amount": "100000.00"},
             {"category": "EXPENSE", "reportGroup": "HPP", "amount": "60000.00"},
         ])
 
@@ -152,7 +176,16 @@ class ReportsApiTests(TestCase):
                            recordedEquity="60000.00", unclosedEarnings="40000.00", totalEquity="100000.00",
                            liabilitiesAndEquity="100000.00", difference="0.00", isBalanced=True, **AS_OF)
         self.assertEqual([(row["accountCode"], row["amount"]) for row in balance["assets"]],
-                         [("0012", "100000.00"), ("1201", "0.00")])
+                         [("0012", "100000.00")])
+        self.assertEqual(balance["equity"], [
+            {"accountCode": None, "accountName": "Saldo Akun Nonaktif", "reportGroup": "MODAL", "amount": "60000.00"}
+        ])
+        self.assertEqual(balance["subtotals"], [
+            {"category": "ASSET", "reportGroup": "ASET_LANCAR", "amount": "100000.00"},
+            {"category": "EQUITY", "reportGroup": "MODAL", "amount": "60000.00"},
+        ])
+        self.assert_totals(profit_loss, **{key: value for key, value in profit_before.items() if key != "expenses"})
+        self.assert_totals(balance, **{key: value for key, value in balance_before.items() if key != "equity"})
 
         for code, report_amount in (("0012", "100000.00"), ("1201", "0.00"), ("5101", "60000.00")):
             ledger = self.report("/api/v1/ledger", {"accountCode": code, **NOVEMBER})["summary"]
@@ -210,6 +243,44 @@ class ReportsApiTests(TestCase):
         self.assertEqual(balance["assets"][-1]["amount"], "-2000.00")
         self.assertEqual(balance["equity"][-1]["amount"], "-1000.00")
 
+        with Session(self.engine) as db:
+            for code in ("4101", "4102", "4301", "1799"):
+                account_by_code(db, code).status = AccountStatus.INACTIVE
+            db.commit()
+        aggregated_profit = self.report(PROFIT_LOSS, NOVEMBER)
+        self.assertEqual([(row["accountCode"], row["reportGroup"], row["amount"])
+                          for row in aggregated_profit["revenue"]], [
+            (None, "PENJUALAN", "90000.00"),
+            ("4201", "PENGHASILAN_OPERASIONAL_LAIN", "3000.00"),
+            (None, "PENGHASILAN_LAIN", "4000.00"),
+        ])
+        aggregated_balance = self.report(BALANCE_SHEET, AS_OF)
+        self.assertEqual([(row["accountCode"], row["amount"]) for row in aggregated_balance["assets"][-2:]],
+                         [("1701", "20000.00"), (None, "-2000.00")])
+        self.assert_totals(aggregated_profit, **{key: value for key, value in report.items() if key != "revenue"})
+        self.assert_totals(aggregated_balance, **{key: value for key, value in balance.items() if key != "assets"})
+
+    def test_zero_balance_groups_are_hidden_but_offsetting_groups_remain(self):
+        self.login()
+        self.journal("2026-11-01", [
+            ("0012", "100.01", "0"), ("4101", "0", "100.01"),
+            ("4102", "100.01", "0"), ("0012", "0", "100.01"),
+            ("1701", "50.25", "0"), ("1799", "0", "50.25"),
+            ("4301", "10", "0"), ("4301", "0", "10"),
+        ])
+        profit_loss = self.report(PROFIT_LOSS, NOVEMBER)
+        self.assert_totals(profit_loss, grossProfit="0.00", profit="0.00", journalCount=1, subtotals=[
+            {"category": "REVENUE", "reportGroup": "PENJUALAN", "amount": "0.00"},
+        ])
+        self.assertEqual([(row["accountCode"], row["amount"]) for row in profit_loss["revenue"]],
+                         [("4101", "100.01"), ("4102", "-100.01")])
+        balance = self.report(BALANCE_SHEET, AS_OF)
+        self.assert_totals(balance, totalAssets="0.00", totalEquity="0.00", isBalanced=True, subtotals=[
+            {"category": "ASSET", "reportGroup": "ASET_TIDAK_LANCAR", "amount": "0.00"},
+        ])
+        self.assertEqual([(row["accountCode"], row["amount"]) for row in balance["assets"]],
+                         [("1701", "50.25"), ("1799", "-50.25")])
+
     def test_unmapped_nonzero_accounts_suppress_subtotals_even_when_they_net_to_zero(self):
         self.login()
         self.base_journals()
@@ -218,11 +289,16 @@ class ReportsApiTests(TestCase):
         self.assert_totals(report, totalExpenses="61000.00", profit="39000.00", grossProfit=None, operatingProfit=None, profitBeforeTax=None,
                            mappingIncomplete=True, unmappedAccountCount=1)
         self.journal("2026-11-21", [("0012", "1000", "0"), ("9102", "0", "1000")])
+        with Session(self.engine) as db:
+            for code in ("9101", "9102"):
+                account_by_code(db, code).status = AccountStatus.INACTIVE
+            db.commit()
         report = self.report(PROFIT_LOSS, NOVEMBER)
         self.assertEqual(report["subtotals"][-1],
                          {"category": "EXPENSE", "reportGroup": "BELUM_DIPETAKAN", "amount": "0.00"})
         self.assert_totals(report, profit="40000.00", grossProfit=None, operatingProfit=None, profitBeforeTax=None,
                            mappingIncomplete=True, unmappedAccountCount=2)
+        self.assertEqual([row["accountCode"] for row in report["expenses"]], ["5101"])
 
     def test_prd_multistep_profit_loss_and_zero_mapping(self):
         self.login()
@@ -236,10 +312,10 @@ class ReportsApiTests(TestCase):
         self.assert_totals(report, grossProfit="151450000.00", operatingProfit="51450000.00",
                            profitBeforeTax="51950000.00", profit="49950000.00", mappingIncomplete=False)
         self.assertEqual([row["reportGroup"] for row in report["subtotals"]], [
-            "PENJUALAN_BERSIH", "HPP", "PENGHASILAN_OPERASIONAL_LAIN", "BEBAN_OPERASIONAL",
-            "PENGHASILAN_LAIN", "BEBAN_KEUANGAN", "BEBAN_LAIN", "BEBAN_PAJAK_PENGHASILAN", "BELUM_DIPETAKAN",
+            "PENJUALAN", "HPP", "BEBAN_OPERASIONAL", "PENGHASILAN_LAIN",
+            "BEBAN_KEUANGAN", "BEBAN_LAIN", "BEBAN_PAJAK_PENGHASILAN",
         ])
-        self.assertEqual(report["subtotals"][2]["amount"], "0.00")
+        self.assertNotIn("9101", [row["accountCode"] for row in report["expenses"]])
 
     def test_balance_sheet_warns_and_invalid_persisted_group_fails_safely(self):
         self.login()
@@ -258,6 +334,66 @@ class ReportsApiTests(TestCase):
         response = self.client.get(BALANCE_SHEET, params=AS_OF)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn("Report Group akun 0012", response.json()["detail"])
+
+    def test_reports_use_the_selected_branch_account_status_and_group(self):
+        self.base_journals()
+        with Session(self.engine) as db:
+            db.add(Branch(id=2, code="TEST2", name="Test Branch 2"))
+            db.flush()
+            db.add_all([
+                Account(branch_id=2, kode_akun="0012", nama_akun="Peralatan Cabang 2",
+                        kategori_akun="ASSET", report_group="ASET_TIDAK_LANCAR",
+                        saldo_normal="DEBIT", status=AccountStatus.ACTIVE),
+                Account(branch_id=2, kode_akun="4101", nama_akun="Pendapatan Cabang 2",
+                        kategori_akun="REVENUE", report_group="PENGHASILAN_LAIN",
+                        saldo_normal="CREDIT", status=AccountStatus.ACTIVE),
+            ])
+            db.commit()
+        self.journal("2026-11-30", [("0012", "25.75", "0"), ("4101", "0", "25.75")], branch_id=2)
+        self.journal("2026-12-01", [("0012", "90", "0"), ("4101", "0", "90")], branch_id=2)
+        with Session(self.engine) as db:
+            account_by_code(db, "4101", 2).status = AccountStatus.INACTIVE
+            db.commit()
+
+        self.login()
+        for path, params in ((PROFIT_LOSS, NOVEMBER), (BALANCE_SHEET, AS_OF)):
+            self.assertEqual(self.client.get(path, params={**params, "branchId": "2"}).status_code, 403)
+        self.login(UserRole.ADMIN)
+        self.assert_totals(self.report(PROFIT_LOSS, NOVEMBER), totalRevenue="100000.00")
+        self.assert_totals(self.report(BALANCE_SHEET, AS_OF), totalAssets="100000.00")
+        self.assert_totals(self.report(PROFIT_LOSS, {**NOVEMBER, "branchId": "2"}), profit="25.75",
+                           grossProfit=None, operatingProfit="0.00", profitBeforeTax="25.75", journalCount=1,
+                           revenue=[
+            {"accountCode": None, "accountName": "Saldo Akun Nonaktif", "reportGroup": "PENGHASILAN_LAIN",
+             "amount": "25.75"},
+        ])
+        self.assert_totals(self.report(BALANCE_SHEET, {**AS_OF, "branchId": "2"}), totalAssets="25.75",
+                           totalEquity="25.75", isBalanced=True, journalCount=1, subtotals=[
+            {"category": "ASSET", "reportGroup": "ASET_TIDAK_LANCAR", "amount": "25.75"},
+        ])
+
+    def test_null_journal_amount_fails_without_partial_totals(self):
+        self.login()
+        columns = (
+            literal(1).label("journal_id"), literal(date(2026, 11, 1)).label("transaction_date"),
+            literal("4101").label("account_code"), literal("Penjualan").label("account_name"),
+            literal("REVENUE").label("category"), literal("PENJUALAN").label("report_group"),
+            literal("ACTIVE").label("account_status"),
+        )
+        valid = select(*columns, literal(Decimal("0.00")).label("debit"), literal(Decimal("2.00")).label("kredit"))
+        for debit, credit in ((None, Decimal("1.00")), (Decimal("1.00"), None)):
+            with self.subTest(debit=debit, credit=credit):
+                invalid = select(*columns, literal(debit), literal(credit))
+                details = union_all(valid, invalid).cte("report_details")
+                with patch.object(reports, "_report_details", return_value=details):
+                    for path, params in ((PROFIT_LOSS, NOVEMBER), (BALANCE_SHEET, AS_OF)):
+                        response = self.client.get(path, params=params)
+                        self.assertEqual(response.status_code, 409, response.text)
+                        self.assertIn("Nominal jurnal terposting untuk akun 4101", response.json()["detail"])
+                    with Session(self.engine) as db, self.assertRaisesRegex(
+                        reports.ReportDataIntegrityError, "Nominal jurnal terposting untuk akun 4101",
+                    ):
+                        reports.get_profit_loss_totals_by_period(db, [(date(2026, 11, 1), date(2026, 11, 30))], 1)
 
     def test_subtotals_need_sales_or_hpp_activity(self):
         self.login()
@@ -337,3 +473,5 @@ class ReportsApiTests(TestCase):
             self.assertEqual(route["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
                              f"#/components/schemas/{schema}")
         self.assertEqual(spec["components"]["schemas"]["ReportAccount"]["properties"]["amount"]["type"], "string")
+        code_schema = spec["components"]["schemas"]["ReportAccount"]["properties"]["accountCode"]
+        self.assertEqual({option["type"] for option in code_schema["anyOf"]}, {"string", "null"})

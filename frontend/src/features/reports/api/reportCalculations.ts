@@ -7,7 +7,11 @@ export function validateReportDate(value: string) {
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new Error('Tanggal laporan tidak valid.')
 }
 
-type MockReportRow = ReportRow & { amountMinor: number }
+type MockReportRow = ReportRow & {
+  code: string
+  amountMinor: number
+  status: ReportSource['accounts'][number]['status']
+}
 
 function aggregate(source: ReportSource, acceptsDate: (date: string) => boolean) {
   const accounts = new Map(source.accounts.map(account => [account.id, account]))
@@ -28,13 +32,21 @@ function aggregate(source: ReportSource, acceptsDate: (date: string) => boolean)
   function rows(group: ReportSource['accounts'][number]['group']): MockReportRow[] {
     const sign = group === 'ASSET' || group === 'EXPENSE' ? 1 : -1
     return source.accounts.filter(account => account.group === group && balances.has(account.id)).map(account => ({
-      accountId: account.id, code: account.code, name: account.name,
+      code: account.code, name: account.name, status: account.status,
       amountMinor: (balances.get(account.id) ?? 0) * sign,
     })).sort((a, b) => a.code.localeCompare(b.code))
   }
   return { rows, journalCount: journals.length, profitLossJournalCount }
 }
 const sum = (rows: MockReportRow[]) => rows.reduce((total, row) => addMinor(total, row.amountMinor), 0)
+
+function visibleMockRows(rows: MockReportRow[]): ReportRow[] {
+  const visible = rows.filter(row => row.amountMinor !== 0 && row.status !== 'INACTIVE')
+  const inactiveBalance = sum(rows.filter(row => row.status === 'INACTIVE'))
+  return inactiveBalance === 0 ? visible : [
+    ...visible, { code: null, name: 'Saldo Akun Nonaktif', amountMinor: inactiveBalance },
+  ]
+}
 
 export function calculateProfitLoss(source: ReportSource, dateFrom: string, dateTo: string, entity: string): ProfitLossReport {
   validateReportDate(dateFrom)
@@ -45,7 +57,12 @@ export function calculateProfitLoss(source: ReportSource, dateFrom: string, date
   const expenses = data.rows('EXPENSE')
   const totalRevenueMinor = sum(revenue)
   const totalExpensesMinor = sum(expenses)
-  return { entity, dateFrom, dateTo, journalCount: data.profitLossJournalCount, revenue, expenses, totalRevenueMinor, totalExpensesMinor, profitMinor: addMinor(totalRevenueMinor, -totalExpensesMinor) }
+  return {
+    entity, dateFrom, dateTo, journalCount: data.profitLossJournalCount,
+    revenue: visibleMockRows(revenue), expenses: visibleMockRows(expenses),
+    totalRevenueMinor, totalExpensesMinor, profitMinor: addMinor(totalRevenueMinor, -totalExpensesMinor),
+    grossProfitMinor: revenue.length > 0 ? totalRevenueMinor : null,
+  }
 }
 
 export function calculateBalanceSheet(source: ReportSource, asOf: string, entity: string): BalanceSheetReport {
@@ -63,5 +80,10 @@ export function calculateBalanceSheet(source: ReportSource, asOf: string, entity
   const totalEquityMinor = addMinor(recordedEquityMinor, unclosedEarningsMinor)
   const liabilitiesAndEquityMinor = addMinor(totalLiabilitiesMinor, totalEquityMinor)
   const differenceMinor = addMinor(totalAssetsMinor, -liabilitiesAndEquityMinor)
-  return { entity, asOf, journalCount: data.journalCount, assets, liabilities, equity, totalAssetsMinor, totalLiabilitiesMinor, recordedEquityMinor, unclosedEarningsMinor, totalEquityMinor, liabilitiesAndEquityMinor, differenceMinor, isBalanced: differenceMinor === 0 }
+  return {
+    entity, asOf, journalCount: data.journalCount,
+    assets: visibleMockRows(assets), liabilities: visibleMockRows(liabilities), equity: visibleMockRows(equity),
+    totalAssetsMinor, totalLiabilitiesMinor, recordedEquityMinor, unclosedEarningsMinor,
+    totalEquityMinor, liabilitiesAndEquityMinor, differenceMinor, isBalanced: differenceMinor === 0,
+  }
 }

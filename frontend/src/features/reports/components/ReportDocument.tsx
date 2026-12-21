@@ -1,5 +1,5 @@
-import type { Ref } from 'react'
-import { reportRupiah, type ReportDocumentData } from '../reportPresentation'
+import { useId, type Ref } from 'react'
+import { reportRowKey, reportRupiah, type ReportDocumentData } from '../reportPresentation'
 
 interface ReportDocumentProps {
   report: ReportDocumentData
@@ -7,6 +7,7 @@ interface ReportDocumentProps {
 }
 
 export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
+  const captionId = useId()
   const { heading, title, period, branch, sections, totals, balanceStatus, mappingWarning } = report
 
   return (
@@ -20,9 +21,9 @@ export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
         {mappingWarning && <p className="hidden text-xs print:block">{mappingWarning}</p>}
       </header>
 
-      <div className="overflow-x-auto">
+      <div role="region" aria-labelledby={captionId} tabIndex={0} className="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600">
         <table className="w-full min-w-[360px] text-left text-[13px]">
-          <caption className="sr-only">{title} · {period}</caption>
+          <caption id={captionId} className="sr-only">{title} · {period}</caption>
           <thead>
             <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
               <th scope="col" className="w-20 py-3 font-medium">Kode</th>
@@ -35,13 +36,20 @@ export function ReportDocument({ report, documentRef }: ReportDocumentProps) {
               {index > 0 && section.title && (
                 <tr aria-hidden="true" className="break-after-avoid"><td colSpan={3} className="h-5" /></tr>
               )}
+              {section.categoryHeading && (
+                <tr className="break-after-avoid">
+                  <th scope="rowgroup" colSpan={3} className="px-2 pb-2 font-bold uppercase tracking-wide text-slate-900">
+                    {section.categoryHeading}
+                  </th>
+                </tr>
+              )}
               {section.title && <tr className="bg-slate-50">
                 <th scope="rowgroup" colSpan={3} className="px-2 py-3 font-semibold uppercase tracking-wide text-slate-700">
                   {section.title}
                 </th>
               </tr>}
               {section.rows.map(row => (
-                <tr key={row.code} className="border-b border-slate-50">
+                <tr key={reportRowKey(row)} className="border-b border-slate-50">
                   <td className="py-3 text-slate-500">{row.code}</td>
                   <th scope="row" className="py-3 pr-3 font-normal text-slate-600">{row.name}</th>
                   <td className="whitespace-nowrap py-3 text-right tabular-nums text-slate-800">{reportRupiah(row.amountMinor)}</td>

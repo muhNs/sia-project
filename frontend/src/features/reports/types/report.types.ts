@@ -1,21 +1,20 @@
 import type { BranchSummary } from '@/features/branches/types/branch.types'
+import type { AccountGroup, AccountStatus, ReportGroupValue } from '@/shared/types/account'
 
 export type ReportAmountMinor = number | bigint
 
-export type ReportCategory = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE'
+export type ReportCategory = AccountGroup
 
 export interface ReportRow {
-  category?: ReportCategory
-  accountId?: number
-  code: string
+  code: string | null
   name: string
   amountMinor: ReportAmountMinor
-  reportGroup?: string
+  reportGroup?: ReportGroupValue
 }
 
 export interface ReportSubtotal {
   category: ReportCategory
-  reportGroup: string
+  reportGroup: ReportGroupValue
   amountMinor: ReportAmountMinor
 }
 
@@ -59,7 +58,7 @@ export interface BalanceSheetReport extends ReportMetadata {
 
 // Structural input keeps calculations independent of persistence and transport.
 export interface ReportSource {
-  accounts: Array<{ id: number; code: string; name: string; group: ReportCategory }>
+  accounts: Array<{ id: number; code: string; name: string; group: ReportCategory; status?: AccountStatus }>
   journals: Array<{
     transactionDate: string
     status: 'DRAFT' | 'POSTED'

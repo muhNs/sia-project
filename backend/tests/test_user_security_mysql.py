@@ -48,6 +48,8 @@ REVISION = "a18e30c79f42"
 PANARAMA_REVISION = "b62c1f30e874"
 BRANCH_REVISION = "c04d2aa93f71"
 REPORT_GROUP_REVISION = "d39f5c27aa18"
+PREVIOUS_SALES_REVISION = "06bf43e1a2c8"
+SALES_REVISION = "94c3e7b28a16"
 ADMIN_PASSWORD = "Test admin passphrase 42"
 OLD_PASSWORD = "Test accountant passphrase 71"
 NEW_PASSWORD = "New accountant passphrase 63"
@@ -240,7 +242,7 @@ class MySQLUserSecurityTests(unittest.TestCase):
         return client
 
     def test_stage02_two_branch_isolation_and_financial_reconciliation(self) -> None:
-        self.migrate(REPORT_GROUP_REVISION)
+        self.migrate("head")
 
         def isolated_db():
             with Session(self.engine, autoflush=False, expire_on_commit=False) as db:
@@ -278,7 +280,7 @@ class MySQLUserSecurityTests(unittest.TestCase):
                     "kode_akun": code, "nama_akun": title, "kategori_akun": category,
                     "report_group": {
                         "ASSET": "ASET_LANCAR", "EQUITY": "MODAL",
-                        "REVENUE": "PENJUALAN_BERSIH" if client is first else "PENGHASILAN_LAIN",
+                        "REVENUE": "PENJUALAN" if client is first else "PENGHASILAN_LAIN",
                     }[category],
                     "saldo_normal": normal, "status": "ACTIVE",
                 })
@@ -291,8 +293,9 @@ class MySQLUserSecurityTests(unittest.TestCase):
         self.assertEqual(len(admin.get(f"{base}/coa/report-groups").json()), 15)
         groups = first.get(f"{base}/coa/report-groups", params={"kategori_akun": "REVENUE"}).json()
         self.assertEqual([item["value"] for item in groups],
-                         ["PENJUALAN_BERSIH", "PENGHASILAN_OPERASIONAL_LAIN", "PENGHASILAN_LAIN"])
-        group_filter = {"report_group": "PENJUALAN_BERSIH"}
+                         ["PENJUALAN", "PENGHASILAN_OPERASIONAL_LAIN", "PENGHASILAN_LAIN"])
+        self.assertEqual(groups[0]["label"], "Penjualan")
+        group_filter = {"report_group": "PENJUALAN"}
         self.assertEqual(first.get(f"{base}/coa", params=group_filter).json()["total"], 1)
         self.assertEqual(second.get(f"{base}/coa", params=group_filter).json()["total"], 0)
         invalid_account = {"kode_akun": "5999", "nama_akun": "Uji", "kategori_akun": "EXPENSE",
@@ -370,7 +373,7 @@ class MySQLUserSecurityTests(unittest.TestCase):
             balance = client.get(f"{base}/reports/balance-sheet", params={"asOf": dates["dateTo"]}).json()
             ledger = client.get(f"{base}/ledger/export", params={**dates, "accountCode": "1101"}).json()
             self.assertEqual(profit["totalRevenue"], revenue)
-            expected_group = "PENJUALAN_BERSIH" if client is first else "PENGHASILAN_LAIN"
+            expected_group = "PENJUALAN" if client is first else "PENGHASILAN_LAIN"
             self.assertEqual(profit["revenue"][0]["reportGroup"], expected_group)
             self.assertTrue(balance["isBalanced"])
             self.assertEqual(balance["totalAssets"], cash_total)
@@ -378,6 +381,9 @@ class MySQLUserSecurityTests(unittest.TestCase):
         dash = first.get(f"{base}/dashboard", params={"period": "2026-11", "branchId": "all"}).json()
         self.assertEqual(dash["filters"]["branchId"], str(a))
         self.assertEqual(dash["kpis"]["cashBalance"]["value"], "110.00")
+        sales = first.get(f"{base}/dashboard", params={"period": "2026-11", "categoryId": "REVENUE.PENJUALAN"})
+        self.assertEqual(sales.status_code, 200, sales.text)
+        self.assertEqual(sales.json()["revenueBreakdown"]["items"][0]["label"], "Penjualan")
         self.assertEqual(second.get(f"{base}/dashboard", params={"period": "2026-11"}).json()
                          ["kpis"]["cashBalance"]["status"], "MISSING_MAPPING")
         overview = admin.get(f"{base}/dashboard/branches-summary", params={"period": "2026-11"}).json()
@@ -397,7 +403,7 @@ class MySQLUserSecurityTests(unittest.TestCase):
             updated = first.put(f"{base}/coa/4101", json={**reclassify, "confirmReportGroupChange": True})
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertIn(f"branch_id={a} account_id={updated.json()['accountId']}", audit.output[0])
-        self.assertIn("old_group=PENJUALAN_BERSIH new_group=PENGHASILAN_OPERASIONAL_LAIN", audit.output[0])
+        self.assertIn("old_group=PENJUALAN new_group=PENGHASILAN_OPERASIONAL_LAIN", audit.output[0])
         profit = first.get(f"{base}/reports/profit-loss", params=dates).json()
         self.assertEqual(profit["revenue"][0]["reportGroup"], "PENGHASILAN_OPERASIONAL_LAIN")
         self.assertEqual(profit["profit"], "100.00")
@@ -444,6 +450,43 @@ class MySQLUserSecurityTests(unittest.TestCase):
                 db.execute(text("UPDATE accounts SET report_group=:value WHERE kode_akun='0401'"), {"value": invalid})
             self.assertEqual(caught.exception.orig.args[0], 3819)
 
+    def test_sales_group_upgrade_and_downgrade_preserve_accounts_across_branches(self) -> None:
+        self.migrate(PREVIOUS_SALES_REVISION)
+        with self.engine.begin() as db:
+            db.execute(text("INSERT INTO branches (code,name) VALUES ('SALES1','Sales 1'), ('SALES2','Sales 2')"))
+            db.execute(text(
+                "INSERT INTO accounts (branch_id,kode_akun,nama_akun,kategori_akun,report_group,saldo_normal,status,updated_at) "
+                "SELECT id,'4101','Penjualan','REVENUE','PENJUALAN_BERSIH','CREDIT',"
+                "IF(code='SALES1','ACTIVE','INACTIVE'),'2020-01-01' FROM branches WHERE code IN ('SALES1','SALES2') "
+                "UNION ALL SELECT id,'4301','Lain','REVENUE','PENGHASILAN_LAIN','CREDIT','ACTIVE','2020-01-01' "
+                "FROM branches WHERE code='SALES1' "
+                "UNION ALL SELECT id,'4199','Belum dipetakan','REVENUE',NULL,'CREDIT','ACTIVE','2020-01-01' "
+                "FROM branches WHERE code='SALES2'"
+            ))
+            query = text("SELECT id,branch_id,kode_akun,nama_akun,kategori_akun,status,updated_at,report_group "
+                         "FROM accounts ORDER BY id")
+            before = db.execute(query).all()
+
+        self.migrate(SALES_REVISION)
+        with self.engine.connect() as db:
+            after = db.execute(query).all()
+            self.assertEqual(
+                [tuple(row) for row in after],
+                [(*row[:-1], "PENJUALAN" if row.report_group == "PENJUALAN_BERSIH" else row.report_group) for row in before],
+            )
+            self.assertEqual(sum(row.report_group == "PENJUALAN" for row in after), 2)
+        with self.assertRaisesRegex(OperationalError, "ck_accounts_report_group_category"), self.engine.begin() as db:
+            db.execute(text("UPDATE accounts SET report_group='PENJUALAN_BERSIH' WHERE kode_akun='4101'"))
+
+        self.migrate(PREVIOUS_SALES_REVISION, downgrade=True)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(query).all(), before)
+        with self.assertRaisesRegex(OperationalError, "ck_accounts_report_group_category"), self.engine.begin() as db:
+            db.execute(text("UPDATE accounts SET report_group='PENJUALAN' WHERE kode_akun='4101'"))
+        self.migrate(SALES_REVISION)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(query).all(), after)
+
     def test_reassignment_revokes_old_session_and_keeps_thread_in_original_branch(self) -> None:
         self.prepare_accounts()
         self.migrate("head")
@@ -466,7 +509,7 @@ class MySQLUserSecurityTests(unittest.TestCase):
                                   kategori_akun="ASSET", report_group="ASET_LANCAR",
                                   saldo_normal="DEBIT", status="ACTIVE")
             legacy_sales = Account(branch_id=old_id, kode_akun="4199", nama_akun="Pendapatan Jasa Studio Lama",
-                                   kategori_akun="REVENUE", report_group="PENJUALAN_BERSIH",
+                                   kategori_akun="REVENUE", report_group="PENJUALAN",
                                    saldo_normal="CREDIT", status="ACTIVE")
             db.add_all([legacy_cash, legacy_sales])
             db.flush()

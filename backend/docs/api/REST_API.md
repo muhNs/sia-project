@@ -134,7 +134,7 @@ Ambil daftar pilihan dari `GET /api/v1/coa/report-groups?kategori_akun=ASSET`. R
 | EQUITY | MODAL | Modal |
 | EQUITY | SALDO_LABA | Saldo Laba |
 | EQUITY | EKUITAS_LAIN | Ekuitas Lain |
-| REVENUE | PENJUALAN_BERSIH | Penjualan Bersih |
+| REVENUE | PENJUALAN | Penjualan |
 | REVENUE | PENGHASILAN_OPERASIONAL_LAIN | Penghasilan Operasional Lain |
 | REVENUE | PENGHASILAN_LAIN | Penghasilan Lain |
 | EXPENSE | HPP | HPP / COGS |
@@ -145,12 +145,15 @@ Ambil daftar pilihan dari `GET /api/v1/coa/report-groups?kategori_akun=ASSET`. R
 
 `report_group=BELUM_DIPETAKAN` menyaring akun historis dengan `report_group: null`. Nilai ini juga dapat tampil sebagai indikator pada laporan. Gunakan salah satu dari 15 grup di atas saat menulis akun. Jika grup akun yang sudah dipakai jurnal POSTED berubah, request pertama dapat mendapat `409`. Minta keputusan pengguna karena perubahan dapat mengubah subtotal historis, lalu ulangi payload lengkap dengan `confirmReportGroupChange: true`. Kategori dan saldo normal dikunci setelah akun dipakai pada jurnal POSTED.
 
-Impor CoA menerima `multipart/form-data` dengan `file`. Gunakan CSV UTF-8/BOM dengan koma atau titik koma, atau XLSX dengan data pada sheet pertama. Header wajib `TYPE`, `KODE`, `AKUN`, `REPORT_GROUP`, dengan `SUBKATEGORI` opsional. Kolom `TYPE` menerima Aset, Liabilitas, Ekuitas, Income/Pendapatan, atau Cost/Beban/Biaya. Isi `REPORT_GROUP` dengan kode atau label grup yang cocok. Baris akun baru menjadi aktif, dan akun identik yang dilewati mempertahankan status. Konflik atau kesalahan baris menggagalkan impor. Contoh CSV sintetis berikut menghasilkan `{"created":1,"skipped":0}` pada cabang tanpa kode tersebut.
+Impor CoA menerima `multipart/form-data` dengan `file`. Gunakan CSV UTF-8/BOM dengan koma atau titik koma, atau XLSX dengan data pada sheet pertama. Header wajib `TYPE`, `KODE`, `AKUN`, `REPORT_GROUP`, dengan `SUBKATEGORI` opsional. Kolom `TYPE` menerima Aset, Liabilitas, Ekuitas, Income/Pendapatan, atau Cost/Beban/Biaya. Isi `REPORT_GROUP` dengan kode atau label grup yang cocok. Untuk grup Penjualan, gunakan `PENJUALAN` atau `Penjualan`. Baris akun baru menjadi aktif, dan akun identik yang dilewati mempertahankan status. Konflik atau kesalahan baris menggagalkan impor. Contoh CSV sintetis berikut menghasilkan `{"created":2,"skipped":0}` pada cabang tanpa kedua kode akun tersebut.
 
 ```csv
 TYPE,KODE,AKUN,REPORT_GROUP
 Aset,1700,Peralatan,ASET_TIDAK_LANCAR
+Pendapatan,4101,Penjualan,PENJUALAN
 ```
+
+Revisi Alembic `94c3e7b28a16` mengganti kode grup Penjualan di seluruh cabang. Gunakan `PENJUALAN` untuk filter CoA dan `REVENUE.PENJUALAN` untuk `categoryId` dashboard. Terapkan revisi bersama versi backend dan frontend yang memakai kode baru. Untuk rollback, buat backup lalu downgrade ke `06bf43e1a2c8` dan jalankan versi aplikasi yang sesuai dengan revisi tersebut.
 
 ### Tahap 02 · Journals dan Opening Balance
 
@@ -226,9 +229,68 @@ Buat satu draft dengan satu item di `journals`. Untuk batch, kirim sampai 100 it
 {"openingBalance":"250000.00","openingBalanceSide":"DEBIT","totalDebit":"100000.00","totalCredit":"0.00","closingBalance":"350000.00","closingBalanceSide":"DEBIT"}
 ```
 
-**Laba rugi.** `GET /api/v1/reports/profit-loss?branchId=1&dateFrom=2026-11-01&dateTo=2026-11-30` memakai rentang inklusif. Backend menghitung `profit` dari total pendapatan dikurangi total beban. `grossProfit` memakai penjualan bersih dikurangi HPP bila ada akun relevan. `operatingProfit` menambahkan penghasilan operasional lain dan mengurangi beban operasional. `profitBeforeTax` menambahkan penghasilan lain dan mengurangi beban keuangan serta beban lain. Bila ada saldo pendapatan/beban nonnol yang belum dipetakan, `mappingIncomplete` bernilai `true` dan `unmappedAccountCount` menjelaskan cakupannya. `grossProfit`, `operatingProfit`, dan `profitBeforeTax` menjadi `null`, sementara total pendapatan, beban, dan `profit` tetap mencakup akun tersebut. Tanpa jurnal yang relevan, tampilkan keadaan kosong berdasarkan `journalCount` dan nilai agregat.
+**Laba rugi.** `GET /api/v1/reports/profit-loss?branchId=1&dateFrom=2026-11-01&dateTo=2026-11-30` memakai rentang inklusif. Backend menghitung `profit` dari total pendapatan dikurangi total beban. `grossProfit` memakai subtotal grup `PENJUALAN` dikurangi HPP bila ada akun relevan. `operatingProfit` menambahkan penghasilan operasional lain dan mengurangi beban operasional. `profitBeforeTax` menambahkan penghasilan lain dan mengurangi beban keuangan serta beban lain. Bila ada saldo pendapatan/beban nonnol yang belum dipetakan, `mappingIncomplete` bernilai `true` dan `unmappedAccountCount` menjelaskan cakupannya. `grossProfit`, `operatingProfit`, dan `profitBeforeTax` menjadi `null`, sementara total pendapatan, beban, dan `profit` tetap mencakup akun tersebut. Tanpa jurnal yang relevan, tampilkan keadaan kosong berdasarkan `journalCount` dan nilai agregat.
 
 **Neraca.** `GET /api/v1/reports/balance-sheet?branchId=1&asOf=2026-11-30` menghitung saldo hingga tanggal tersebut. `totalEquity` mencakup `recordedEquity` dan `unclosedEarnings` kumulatif. `difference` adalah aset dikurangi liabilitas dan ekuitas. Gunakan `isBalanced` untuk indikator balance dan `mappingIncomplete` untuk peringatan pemetaan. Kedua laporan memakai `subtotals` dari backend dengan `category`, `reportGroup`, dan `amount`. Saldo kontra-akun dapat negatif. Tampilkan desimal sesuai tanda dan pakai kategori/grup dari respons.
+
+<a id="visibilitas-laporan-keuangan"></a>
+
+**Visibilitas Laba Rugi dan Neraca.** Render grup dari `subtotals` dan ambil barisnya dari daftar kategori yang sesuai (`revenue`, `expenses`, `assets`, `liabilities`, atau `equity`). Gunakan `category` dan `reportGroup` bersama sebagai identitas grup. Backend menyembunyikan akun bersaldo nol serta grup yang seluruh saldonya nol atau tidak memiliki akun. Subtotal nol tetap dikirim saat saldo akun nonnol saling mengimbangi. Daftar grup dan barisnya dapat kosong meskipun `journalCount` positif. [Panduan integrasi frontend](../API_REPORTS.md)
+
+Saldo jurnal POSTED untuk akun INACTIVE tetap masuk perhitungan. Jika jumlah saldo akun nonaktif dalam satu kategori dan grup nonnol, daftar kategori memuat satu baris `accountName: "Saldo Akun Nonaktif"` dengan `accountCode: null` dan nominal desimal bertanda. Jika saldo antar akun nonaktif saling mengimbangi hingga nol, baris agregat tidak dikirim dan subtotal grup tetap tersedia. Gunakan subtotal, total laporan, dan indikator pemetaan dari backend. Nilai `null` pada metrik laba tetap menandakan metrik tidak tersedia. Detail jurnal dalam cakupan laporan yang memiliki debit atau kredit `null` menghasilkan `409`.
+
+Cuplikan respons berikut memakai data yang sama sebelum dan sesudah pembaruan. HPP dan Modal sudah berstatus INACTIVE, sedangkan saldo Persediaan nol. Cuplikan menghilangkan field lain untuk menyorot perubahan.
+
+Laba Rugi sebelum pembaruan menampilkan rincian HPP dan juga mengirim grup kosong seperti Bunga (`BEBAN_KEUANGAN`).
+
+```json
+{
+  "expenses": [{"accountCode":"5101","accountName":"HPP","reportGroup":"HPP","amount":"60000.00"}],
+  "grossProfit": "40000.00",
+  "operatingProfit": "40000.00",
+  "profitBeforeTax": "40000.00",
+  "profit": "40000.00"
+}
+```
+
+Laba Rugi sesudah pembaruan mengirim dua grup pada contoh ini, yaitu `PENJUALAN` dan `HPP`.
+
+```json
+{
+  "expenses": [{"accountCode":null,"accountName":"Saldo Akun Nonaktif","reportGroup":"HPP","amount":"60000.00"}],
+  "grossProfit": "40000.00",
+  "operatingProfit": "40000.00",
+  "profitBeforeTax": "40000.00",
+  "profit": "40000.00"
+}
+```
+
+Neraca sebelum pembaruan menampilkan Persediaan bersaldo nol dan rincian Modal.
+
+```json
+{
+  "assets": [
+    {"accountCode":"0012","accountName":"Kas","reportGroup":"ASET_LANCAR","amount":"100000.00"},
+    {"accountCode":"1201","accountName":"Persediaan","reportGroup":"ASET_LANCAR","amount":"0.00"}
+  ],
+  "equity": [{"accountCode":"3101","accountName":"Modal Pemilik","reportGroup":"MODAL","amount":"60000.00"}],
+  "totalAssets": "100000.00",
+  "liabilitiesAndEquity": "100000.00",
+  "isBalanced": true
+}
+```
+
+Neraca sesudah pembaruan mengirim dua grup pada contoh ini, yaitu `ASET_LANCAR` dan `MODAL`.
+
+```json
+{
+  "assets": [{"accountCode":"0012","accountName":"Kas","reportGroup":"ASET_LANCAR","amount":"100000.00"}],
+  "equity": [{"accountCode":null,"accountName":"Saldo Akun Nonaktif","reportGroup":"MODAL","amount":"60000.00"}],
+  "totalAssets": "100000.00",
+  "liabilitiesAndEquity": "100000.00",
+  "isBalanced": true
+}
+```
 
 **Dashboard.** ADMIN pilih cabang lewat `GET /api/v1/branches`, lalu ambil `/dashboard/filters?branchId=1` dan `/dashboard?branchId=1&period=2026-11` pada prefix `/api/v1`. Periode default adalah bulan berjalan dalam zona waktu bisnis. Bulan berjalan berakhir pada tanggal bisnis saat ini, dan periode masa depan ditolak. KPI pendapatan, beban, dan laba bersih berasal dari laporan. Cash balance dan cash flow memakai mapping kas cabang. Perubahan kas dalam satu jurnal dinilai sebagai arus neto. Saldo awal kas ditampilkan lewat `openingImpact`, terpisah dari `cashIn` dan `cashOut`. `categoryId` dari filter memengaruhi chart pendapatan/beban dan daftar transaksi sesuai `appliesTo`. KPI keseluruhan tetap dihitung pada periode terpilih.
 
@@ -765,7 +827,7 @@ Cari berdasarkan kode/nama, filter kategori/status/grup, urut kode akun. Filter 
   - `branchId` (query, string / null, lihat aturan role dan scope)
   - `search` (query, string / null, opsional, maks. karakter 100)
   - `kategori_akun` (query, ASSET / LIABILITY / EQUITY / REVENUE / EXPENSE / null, opsional)
-  - `report_group` (query, ASET_LANCAR / ASET_TIDAK_LANCAR / LIABILITAS_JANGKA_PENDEK / LIABILITAS_JANGKA_PANJANG / MODAL / SALDO_LABA / EKUITAS_LAIN / PENJUALAN_BERSIH / PENGHASILAN_OPERASIONAL_LAIN / PENGHASILAN_LAIN / HPP / BEBAN_OPERASIONAL / BEBAN_KEUANGAN / BEBAN_LAIN / BEBAN_PAJAK_PENGHASILAN / BELUM_DIPETAKAN / null, opsional)
+  - `report_group` (query, ASET_LANCAR / ASET_TIDAK_LANCAR / LIABILITAS_JANGKA_PENDEK / LIABILITAS_JANGKA_PANJANG / MODAL / SALDO_LABA / EKUITAS_LAIN / PENJUALAN / PENGHASILAN_OPERASIONAL_LAIN / PENGHASILAN_LAIN / HPP / BEBAN_OPERASIONAL / BEBAN_KEUANGAN / BEBAN_LAIN / BEBAN_PAJAK_PENGHASILAN / BELUM_DIPETAKAN / null, opsional)
   - `status` (query, ACTIVE / INACTIVE / null, opsional)
   - `page` (query, integer, opsional, default `1`, min. 1)
   - `page_size` (query, integer, opsional, default `10`, min. 1, maks. 100)
@@ -1249,7 +1311,7 @@ Perbandingan memakai source React/TypeScript pada monorepo saat audit. Status di
 | Tahap 02–03 · CoA | `accountId` stabil, kode lokal cabang, `report_group` wajib saat menulis, dropdown dari `/coa/report-groups`. | Tambahkan grup pada form, filter akun belum dipetakan, validasi header impor, dan dialog konfirmasi dampak historis. | Adapter `features/coa/api/coa.api.ts` belum mengirim `report_group` dan konfirmasi. |
 | Tahap 02 · Jurnal dan saldo awal | Jurnal menambah identitas cabang dan akun. POST draft melalui batch, posting per ID. Saldo awal tunggal per cabang. Admin memilih satu cabang untuk read saldo awal. | Bedakan draft dan posted, update aksi berdasarkan role/pemilik, gunakan scope saat lookup akun, dan tampilkan `null` sebagai belum ada saldo awal. | Adapter jurnal sudah memakai batch dan mengubah ekspor JSON menjadi CSV, tetapi filter cabang belum diteruskan. |
 | Tahap 02 · Ledger | Admin wajib `branchId`, kode akun dan tanggal. `branch` pada hasil, running balance dan ekspor JSON. | Pilih cabang sebelum memuat daftar akun/ledger admin. CSV tetap dibuat di frontend. | Adapter `features/ledger/api/ledger.api.ts` belum mengirim `branchId`. |
-| Tahap 03 · Laporan keuangan | Satu cabang per laporan. Subtotal Report Group, `mappingIncomplete`, `unmappedAccountCount` dan `profitBeforeTax`. | Tampilkan subtotal dan status pemetaan dari backend. Bedakan nilai kosong dari nol dan pertahankan tanda nominal. | `features/reports/api/report.api.ts` belum mengirim cabang dan belum mengadaptasi `profitBeforeTax`. |
+| Tahap 03 · Laporan keuangan | Satu cabang per laporan. Grup yang tampil berasal dari `subtotals`. Baris Saldo Akun Nonaktif memiliki `accountCode: null`. | Tampilkan subtotal, nominal bertanda, dan status pemetaan dari backend. Bedakan nilai kosong dari nol. | Adapter sudah mengirim cabang dan membaca `profitBeforeTax`. Ikuti perubahan tipe, tampilan, dan ekspor di [panduan frontend](../API_REPORTS.md). |
 | Tahap 02–03 · Dashboard | Admin perlu ID cabang pada dashboard dan filter. Ringkasan admin ada di `/dashboard/branches-summary`. | Ambil daftar cabang sebelum mengambil filter/halaman detail. Pakai status coverage dan mapping pada setiap widget. | `features/dashboard/pages/Dashboard.tsx` mengambil filter tanpa cabang dan memulai dengan `all`. Tipe respons detail masih membatasi nilai `branchId` sebagai `all`. |
 | Tahap 04 dan 08 · AI Agent | Revisi teks, pembatalan dan pemulihan dapat dilakukan pada thread aktif yang sama. Approval menyimpan transaksi aktif saja. | Tampilkan status `CANCELLED` per transaksi, tombol untuk membatalkan atau memulihkan target, dan ringkasan aktif dari snapshot. Gunakan `saved_journals` untuk menunjukkan item yang tersimpan. | Composer saat ini sudah mengirim `clarify` ke thread aktif. Adapter belum memetakan status transaksi `CANCELLED` dan belum memakai `transaction_summary`. |
 | Tahap 05 · Referensi Jurnal | Preview, commit dengan fingerprint, metadata/filter, detail dan status. AI menyediakan `reference_ids` per transaksi. | Sediakan daftar dan filter, upload/mapping/preview, konfirmasi impor, konflik dan duplikat, serta detail dan toggle status khusus akuntan. Admin hanya melihat metadata. Jika UI menampilkan penggunaan referensi di thread, gunakan `reference_ids`. | Modul referensi dan field `reference_ids` belum terlihat pada kontrak frontend yang ditinjau. |

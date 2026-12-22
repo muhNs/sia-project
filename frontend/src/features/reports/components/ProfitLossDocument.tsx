@@ -28,7 +28,7 @@ export function ProfitLossDocument({
   );
   const { percentageBase } = report;
   const showPercentage = percentageBase !== undefined;
-  const columnCount = showPercentage ? 3 : 2;
+  const columnCount = showPercentage ? 4 : 3;
 
   function toggleSection(key: string) {
     setCollapsedSections((current) => {
@@ -106,6 +106,9 @@ export function ProfitLossDocument({
           </caption>
           <thead className="bg-slate-100 text-[10px] uppercase tracking-wide text-slate-500">
             <tr>
+              <th scope="col" className={cell + " w-20 font-medium"}>
+                Kode
+              </th>
               <th scope="col" className={cell + " min-w-32 font-medium"}>
                 Nama akun
               </th>
@@ -188,6 +191,9 @@ export function ProfitLossDocument({
                         : "hidden print:table-row"
                     }
                   >
+                    <td className={cell + " whitespace-nowrap text-slate-500 tabular-nums"}>
+                      {row.code}
+                    </td>
                     <th
                       scope="row"
                       className={
@@ -195,17 +201,7 @@ export function ProfitLossDocument({
                         " sticky left-0 bg-white font-normal group-hover:bg-slate-50 print:static"
                       }
                     >
-                      <span className="block pl-3 sm:pl-5">
-                        {row.name}
-                        {row.code !== null && (
-                          <>
-                            {" "}
-                            <span className="text-slate-500 tabular-nums">
-                              {row.code}
-                            </span>
-                          </>
-                        )}
-                      </span>
+                      {row.name}
                     </th>
                     {amounts(row.amountMinor)}
                   </tr>
@@ -222,6 +218,7 @@ export function ProfitLossDocument({
                   >
                     <th
                       scope="row"
+                      colSpan={2}
                       className={cell + (section.title ? " pl-6 sm:pl-10" : "")}
                     >
                       {total.label}
@@ -239,7 +236,7 @@ export function ProfitLossDocument({
                 : "bg-emerald-100 text-emerald-950";
               return (
                 <tr key={total.label} className={background + " font-bold"}>
-                  <th scope="row" className={cell}>
+                  <th scope="row" colSpan={2} className={cell}>
                     {total.label}
                   </th>
                   {amounts(total.amountMinor)}

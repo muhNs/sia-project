@@ -124,7 +124,7 @@ export function AgentPage() {
     setPrompt('');
   }
 
-  const statusMessage = {
+  const statusMessage = agent.progressMessage ?? ({
     saving: 'Menyimpan draf jurnal…',
     editing: 'Memvalidasi perubahan jurnal…',
     clarifying: 'Menerapkan jawaban klarifikasi…',
@@ -135,7 +135,7 @@ export function AgentPage() {
     model: 'Memperbarui model AI…',
     loading: 'Memuat sesi AI…',
     processing: '',
-  }[agent.operation ?? 'processing'];
+  }[agent.operation ?? 'processing']);
 
   return (
     <main className="ai-agent-page custom-scrollbar min-w-0 flex-1 overflow-y-auto bg-[#F8FAFC] p-3 sm:p-4 lg:p-5">

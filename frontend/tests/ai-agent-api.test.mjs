@@ -51,9 +51,12 @@ function snapshot(overrides = {}) {
   };
 }
 
-function setup(respond) {
+function setup(respond, fetchResponse) {
   const calls = [];
   const http = loadTypeScript('src/lib/http.ts', { '@/lib/env': { env: { apiBaseUrl: 'http://localhost:8000/api/v1' } } });
+  if (fetchResponse) {
+    http.publicApi.defaults.env = { ...http.publicApi.defaults.env, fetch: fetchResponse };
+  }
   http.publicApi.defaults.adapter = async (config) => {
     calls.push(config);
     const data = await respond(config);
@@ -61,6 +64,7 @@ function setup(respond) {
   };
   const api = loadTypeScript('src/features/ai-agent/api/aiAssistant.api.ts', {
     '@/lib/http': http,
+    './aiAssistant.stream': loadTypeScript('src/features/ai-agent/api/aiAssistant.stream.ts', { '@/lib/http': http }),
     '@/shared/money': loadTypeScript('src/shared/money.ts', {}),
     '@/shared/config': { USE_MOCK_API: false },
     '@/features/journals/api/journal.api': { createJournalDraftBatch: () => { throw new Error('Live approval must use the agent endpoint'); } },
@@ -72,6 +76,71 @@ function setup(respond) {
 function payload(config) {
   return JSON.parse(config.data);
 }
+
+test('SSE delivers progress before the final snapshot and handles split UTF-8 frames', async () => {
+  const encoder = new TextEncoder();
+  let writer;
+  let progressReceived;
+  const progress = new Promise((resolve) => { progressReceived = resolve; });
+  const received = [];
+  const { api } = setup(undefined, async (request) => {
+    assert.equal(request.url, 'http://localhost:8000/api/v1/ai-agent/threads');
+    assert.equal(request.method, 'POST');
+    assert.equal(request.credentials, 'include');
+    assert.equal(request.headers.get('Accept'), 'text/event-stream, application/json');
+    assert.equal(request.headers.get('X-Requested-With'), 'XMLHttpRequest');
+    assert.deepEqual(await request.json(), { message: 'Tagihan listrik' });
+    return new Response(new ReadableStream({
+      start(controller) {
+        writer = controller;
+        controller.enqueue(encoder.encode(': keep-alive\r\n\r\nevent: session\r\ndata: {"thread_id":"thread-123"}\r\n\r\n'));
+        controller.enqueue(encoder.encode('event: progress\ndata: {"phase":"parse_'));
+        controller.enqueue(encoder.encode('and_clarify"}\n\n'));
+      },
+    }), { status: 201, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+  });
+  const result = api.createAgentThread({ message: 'Tagihan listrik' }, [], undefined, (event) => {
+    received.push(event);
+    if (event.type === 'progress') progressReceived();
+  });
+  await progress;
+  assert.deepEqual(received, [
+    { type: 'session', threadId: 'thread-123' },
+    { type: 'progress', phase: 'parse_and_clarify' },
+  ]);
+  const final = snapshot({ messages: [{ role: 'assistant', content: 'Draf ? Rp100.000' }] });
+  const frame = encoder.encode('event: snapshot\ndata: ' + JSON.stringify(final) + '\n\n');
+  const split = frame.indexOf(0xe2) + 1;
+  writer.enqueue(frame.slice(0, split));
+  writer.enqueue(frame.slice(split));
+  writer.close();
+  assert.equal((await result).messages[0].content, 'Draf ? Rp100.000');
+});
+
+test('SSE reports action errors, interrupted streams and JSON fallbacks without replaying POST', async () => {
+  let calls = 0;
+  const responses = [
+    () => new Response('event: error\ndata: {"status":409,"code":"stale_version","detail":"Versi usulan berubah."}\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }),
+    () => new Response('event: progress\ndata: {"phase":"human_review"}\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }),
+    () => Response.json({ detail: 'Aksi tidak valid.', code: 'invalid_action' }, { status: 422 }),
+    () => Response.json(snapshot()),
+  ];
+  const { api } = setup(undefined, async () => responses[calls++]());
+  const action = { action: 'approve', proposalVersion: 3 };
+  const send = () => api.actOnAgentThread('thread-123', action, [], undefined, () => {});
+  for (const [status, code] of [[409, 'stale_version'], [undefined, 'stream_interrupted'], [422, 'invalid_action']]) {
+    await assert.rejects(send, (error) => {
+      const context = api.getAgentErrorContext(error);
+      assert.equal(context.status, status);
+      assert.equal(context.code, code);
+      return true;
+    });
+  }
+  assert.equal((await send()).threadId, 'thread-123');
+  assert.equal(calls, 4);
+});
 
 test('model catalog and paginated history retain server metadata', async () => {
   const { api, calls } = setup((config) => config.url === '/ai-agent/models'

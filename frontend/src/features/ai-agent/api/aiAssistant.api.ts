@@ -4,6 +4,7 @@ import { publicApi } from '@/lib/http';
 import { USE_MOCK_API } from '@/shared/config';
 import { createJournalDraftBatch } from '@/features/journals/api/journal.api';
 import { localToday } from '@/features/journals/journal.validation';
+import { AgentStreamError, postAgentRun, type AgentRunEvent } from './aiAssistant.stream';
 import type { AccountOption, DraftJournalInput, JournalDraftPayload } from '@/features/journals/types/journal.types';
 import type {
   AgentJournalLine,
@@ -33,9 +34,6 @@ import type {
 const THREADS_ENDPOINT = '/ai-agent/threads';
 const MOCK_STORE_KEY = 'sia-ai-agent-threads-v1';
 const ACTIVE_THREAD_KEY = 'sia-ai-agent-active-thread-v1';
-// A synchronous graph can make several provider calls (60 seconds per call).
-// Let the backend finish instead of inheriting the shared 10-second timeout.
-const RUN_TIMEOUT = 0;
 
 interface MockThreadStore {
   version: 1;
@@ -737,13 +735,13 @@ export async function createAgentThread(
   request: CreateAgentThreadRequest,
   accounts: AccountOption[],
   signal?: AbortSignal,
+  onEvent?: (event: AgentRunEvent) => void,
 ): Promise<AgentThreadSnapshot> {
   if (!USE_MOCK_API) {
-    const response = await publicApi.post<ApiSnapshot>(THREADS_ENDPOINT, {
+    return mapSnapshot(await postAgentRun(THREADS_ENDPOINT, {
       message: request.message,
       ...(request.modelKey ? { model_key: request.modelKey } : {}),
-    }, { signal, timeout: RUN_TIMEOUT });
-    return mapSnapshot(response.data);
+    }, { signal }, onEvent));
   }
   return mockCreateThread(request, accounts, signal);
 }
@@ -753,14 +751,12 @@ export async function actOnAgentThread(
   action: AgentThreadAction,
   accounts: AccountOption[],
   signal?: AbortSignal,
+  onEvent?: (event: AgentRunEvent) => void,
 ): Promise<AgentThreadSnapshot> {
   if (!USE_MOCK_API) {
-    const response = await publicApi.post<ApiSnapshot>(
-      `${threadEndpoint(threadId)}/actions`,
-      toApiAction(action),
-      { signal, timeout: RUN_TIMEOUT },
-    );
-    return mapSnapshot(response.data);
+    return mapSnapshot(await postAgentRun(
+      `${threadEndpoint(threadId)}/actions`, toApiAction(action), { signal }, onEvent,
+    ));
   }
   return mockAction(threadId, action, accounts, signal);
 }
@@ -795,20 +791,22 @@ export async function updateAgentThreadModel(threadId: string, modelKey: string,
   return { threadId: data.thread_id, modelKey: data.model_key, updatedAt: data.updated_at };
 }
 
-export async function retryAgentThread(threadId: string, signal?: AbortSignal): Promise<AgentThreadSnapshot> {
+export async function retryAgentThread(
+  threadId: string, signal?: AbortSignal, onEvent?: (event: AgentRunEvent) => void,
+): Promise<AgentThreadSnapshot> {
   if (USE_MOCK_API) throw new Error('Tidak ada proses gagal yang dapat dicoba ulang pada mode demo.');
-  // The backend resumes its checkpoint. Replaying a user action would duplicate input.
-  const { data } = await publicApi.post<ApiSnapshot>(`${threadEndpoint(threadId)}/actions`, undefined, {
-    params: { retry: true }, signal, timeout: RUN_TIMEOUT,
-  });
-  return mapSnapshot(data);
+  // Retry resumes the server's checkpoint.
+  return mapSnapshot(await postAgentRun(`${threadEndpoint(threadId)}/actions`, undefined, {
+    params: { retry: true }, signal,
+  }, onEvent));
 }
 
 export function getAgentErrorContext(error: unknown) {
-  if (!axios.isAxiosError<ApiAgentError>(error)) return null;
-  const data = error.response?.data;
+  const streamed = error instanceof AgentStreamError;
+  if (!streamed && !axios.isAxiosError<ApiAgentError>(error)) return null;
+  const data = streamed ? error.data : error.response?.data;
   return {
-    status: error.response?.status,
+    status: streamed ? error.status : error.response?.status,
     code: data?.code,
     threadId: data?.thread_id,
     issues: data?.issues ?? [],

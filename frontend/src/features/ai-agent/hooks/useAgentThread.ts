@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountOption, DraftJournalInput } from '@/features/journals/types/journal.types';
+import type { AgentRunEvent } from '../api/aiAssistant.stream';
 import {
   actOnAgentThread, createAgentThread, getAgentErrorContext, getAgentThread,
   getStoredActiveThreadId, listAgentModels, listAgentThreads, retryAgentThread,
@@ -15,6 +16,19 @@ type PendingOperation = 'loading' | 'processing' | 'clarifying' | 'editing' | 's
   | 'cancel_transaction' | 'restore_transaction' | 'model' | 'retrying' | null;
 
 const WAITING_FOR_ACTION = new Set(['input_domain_guard', 'parse_and_clarify', 'human_review']);
+const PHASE_MESSAGES: Record<string, string> = {
+  input_domain_guard: 'Memeriksa lingkup transaksi?',
+  parse_and_clarify: 'Membaca informasi transaksi?',
+  lookup_and_classify_accounts: 'Mencari akun aktif di CoA?',
+  form_and_validate_journals: 'Membentuk dan memvalidasi usulan jurnal?',
+  human_review: 'Menyiapkan sesi peninjauan?',
+  save_drafts_and_confirm: 'Memvalidasi ulang dan menyimpan draf?',
+};
+
+function processingOnServer(snapshot: AgentThreadSnapshot) {
+  return !snapshot.canRetry && (snapshot.status === 'PROCESSING'
+    || Boolean(snapshot.waitingFor && !WAITING_FOR_ACTION.has(snapshot.waitingFor)));
+}
 
 function transactionChange(before: AgentThreadSnapshot, after: AgentThreadSnapshot) {
   if (before.threadId !== after.threadId || before.proposalVersion === after.proposalVersion) return null;
@@ -48,6 +62,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
   const [operation, setOperation] = useState<PendingOperation>('loading');
   const [error, setError] = useState('');
   const [pendingMessage, setPendingMessage] = useState('');
+  const [phase, setPhase] = useState<string>();
   const [unknownCreate, setUnknownCreate] = useState(false);
   const [reloadThreadId, setReloadThreadId] = useState<string | null>(null);
   const [change, setChange] = useState<ReturnType<typeof transactionChange>>(null);
@@ -70,6 +85,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
       if (controller.signal.aborted || sequence !== requestSequence.current) return;
       setSnapshot(null);
       setOperation('loading');
+      setPhase(undefined);
       setChange(null);
       setReloadThreadId(null);
       setError('');
@@ -90,6 +106,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
       }
       if (active.status === 'fulfilled') {
         setSnapshot(active.value);
+        if (active.value && processingOnServer(active.value)) setReloadThreadId(active.value.threadId);
         if (active.value?.modelKey) setModelOverride(active.value.modelKey);
       } else if ([401, 403, 404, 422].includes(getAgentErrorContext(active.reason)?.status ?? 0)) {
         storeActiveThreadId(null);
@@ -117,6 +134,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
     const sequence = ++requestSequence.current;
     busyRef.current = true;
     setOperation(operationName);
+    setPhase(undefined);
     setError('');
     setChange(null);
     return { controller, sequence };
@@ -128,7 +146,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
 
   function applySnapshot(next: AgentThreadSnapshot) {
     setSnapshot(next);
-    setReloadThreadId(null);
+    setReloadThreadId(processingOnServer(next) ? next.threadId : null);
     setUnknownCreate(false);
     setPendingMessage('');
     if (next.modelKey) setModelOverride(next.modelKey);
@@ -160,6 +178,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
     const uncertain = !status || status >= 500 || status === 408;
     const mustRefresh = status === 409 || code === 'transaction_not_found' || uncertain;
     let needsReload = false;
+    let stillProcessing = false;
     if (lostAccess) {
       setSnapshot(null);
       setReloadThreadId(null);
@@ -170,7 +189,8 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
         const latest = await getAgentThread(recoveryId, controller.signal);
         if (!isCurrent(controller, sequence)) return;
         applySnapshot(latest);
-        needsReload = false;
+        stillProcessing = processingOnServer(latest);
+        needsReload = stillProcessing;
       } catch (refreshError) {
         if (!isCurrent(controller, sequence)) return;
         const refreshStatus = getAgentErrorContext(refreshError)?.status;
@@ -196,7 +216,8 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
     if (!isCurrent(controller, sequence)) return;
     setPendingMessage('');
     const detail = [messageFrom(errorValue), ...(context?.issues ?? []).map(issue => issue.message)].join(' · ');
-    if (needsReload) setError('Snapshot terbaru belum dapat dimuat. Muat ulang sesi sebelum meneruskan.');
+    if (stillProcessing) setError('Proses masih berjalan di server. Muat ulang sesi untuk melihat hasilnya.');
+    else if (needsReload) setError('Snapshot terbaru belum dapat dimuat. Muat ulang sesi sebelum meneruskan.');
     else if (unknownOutcome) setError('Hasil permintaan belum diketahui. Periksa riwayat sebelum memilih Chat Baru.');
     else if (code === 'stale_version' || code === 'session_conflict') {
       setError('Usulan telah berubah. Tinjau versi terbaru dan konfirmasi kembali tindakan Anda.');
@@ -209,14 +230,19 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
 
   async function run(
     operationName: Exclude<PendingOperation, null>,
-    request: (signal: AbortSignal) => Promise<AgentThreadSnapshot>,
+    request: (signal: AbortSignal, onEvent: (event: AgentRunEvent) => void) => Promise<AgentThreadSnapshot>,
     threadId?: string,
   ) {
     const reading = operationName === 'loading';
     if (busyRef.current && !reading) return null;
     const { controller, sequence } = begin(operationName);
+    let recoveryThreadId = threadId;
     try {
-      const next = await request(controller.signal);
+      const next = await request(controller.signal, (event) => {
+        if (!isCurrent(controller, sequence)) return;
+        if (event.type === 'session') recoveryThreadId = event.threadId;
+        else setPhase(event.phase);
+      });
       if (!isCurrent(controller, sequence)) return null;
       applySnapshot(next);
       if (!reading && snapshot) setChange(transactionChange(snapshot, next));
@@ -224,7 +250,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
       return isCurrent(controller, sequence) ? next : null;
     } catch (requestError) {
       if (!axios.isCancel(requestError) && isCurrent(controller, sequence)) {
-        await recover(requestError, threadId, controller, sequence, reading);
+        await recover(requestError, recoveryThreadId, controller, sequence, reading);
       }
       return null;
     } finally {
@@ -239,9 +265,9 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
     const cleanMessage = message.trim();
     if (!cleanMessage || busyRef.current || snapshot || unknownCreate || !selectedModelKey) return Promise.resolve(null);
     setPendingMessage(cleanMessage);
-    return run('processing', (signal) => createAgentThread({
+    return run('processing', (signal, onEvent) => createAgentThread({
       message: cleanMessage, modelKey: selectedModelKey || undefined,
-    }, accounts, signal));
+    }, accounts, signal, onEvent));
   }
 
   function selectThread(threadId: string) {
@@ -273,7 +299,8 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
 
   function runAction(operationName: Exclude<PendingOperation, null>, action: AgentThreadAction) {
     if (!snapshot || !canAct) return Promise.resolve(null);
-    return run(operationName, (signal) => actOnAgentThread(snapshot.threadId, action, accounts, signal), snapshot.threadId);
+    const threadId = snapshot.threadId;
+    return run(operationName, (signal, onEvent) => actOnAgentThread(threadId, action, accounts, signal, onEvent), threadId);
   }
 
   function clarify(transactionId: string | undefined, answer: string) {
@@ -321,7 +348,8 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
 
   function retry() {
     if (!snapshot?.canRetry || reloadThreadId) return Promise.resolve(null);
-    return run('retrying', (signal) => retryAgentThread(snapshot.threadId, signal), snapshot.threadId);
+    const threadId = snapshot.threadId;
+    return run('retrying', (signal, onEvent) => retryAgentThread(threadId, signal, onEvent), threadId);
   }
 
   async function changeModel(modelKey: string) {
@@ -374,6 +402,7 @@ export function useAgentThread(accounts: AccountOption[], initialThreadId?: stri
   return {
     snapshot, history, historyTotal, historyLoading, models: modelCatalog.items, selectedModelKey,
     operation, uiStatus, error, pendingMessage, unknownCreate, sendMessage, selectThread,
+    progressMessage: operation && phase ? PHASE_MESSAGES[phase] : undefined,
     newThread, clarify, saveEdit, approve, cancel, changeTransactions, retry, changeModel, loadMoreHistory,
     canAct, canEdit, reloadThreadId, reloadThread, change,
     clearError: () => setError(''),

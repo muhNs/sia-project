@@ -49,7 +49,10 @@ def database_dependencies(
     )
 
 
-def build_workflow(dependencies: WorkflowDependencies, checkpointer: Any):
+def build_workflow(
+    dependencies: WorkflowDependencies, checkpointer: Any, *,
+    on_node_start: Callable[[str], None] | None = None,
+):
     def run_node(name: str):
         def execute(state: AgentState, config: RunnableConfig):
             resolved = config.get("configurable", {}).get("ai_model_run")
@@ -59,6 +62,8 @@ def build_workflow(dependencies: WorkflowDependencies, checkpointer: Any):
             llm = dependencies.llm.for_node(name, resolved) if use_model and resolved and name in LLM_NODES else None
             nodes = AgentNodes(llm, dependencies.accounts, dependencies.journals, dependencies.store,
                                references=dependencies.reference_lookup)
+            if on_node_start is not None:
+                on_node_start(name)
             started = perf_counter()
             try:
                 result = getattr(nodes, name)(state)

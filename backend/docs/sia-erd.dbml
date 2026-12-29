@@ -1,0 +1,254 @@
+Project sia {
+  database_type: 'MySQL'
+}
+
+Enum user_role {
+  ADMIN
+  ACCOUNTANT
+}
+
+Enum account_category {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+Enum normal_balance {
+  DEBIT
+  CREDIT
+}
+
+Enum account_status {
+  ACTIVE
+  INACTIVE
+}
+
+Enum journal_type {
+  GENERAL
+  OPENING
+}
+
+Enum journal_status {
+  DRAFT
+  POSTED
+}
+
+Enum journal_source {
+  MANUAL
+  AI_AGENT
+}
+
+Enum journal_number_mode {
+  AUTO
+  MANUAL
+}
+
+Table branches {
+  id bigint [pk, increment]
+  code varchar(20) [not null, unique]
+  name varchar(100) [not null]
+  address text
+  status bool [not null, default: 1]
+  accounting_config json
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+}
+
+Table users {
+  id int [pk, increment]
+  nama varchar(100) [not null]
+  email varchar(150) [not null, unique]
+  password_hash varchar(255) [not null]
+  role user_role [not null]
+  status bool [not null]
+  admin_marker int [note: 'Generated STORED. Bernilai 1 untuk ADMIN dan NULL untuk ACCOUNTANT.']
+  branch_id bigint
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+
+  indexes {
+    admin_marker [unique, name: 'uq_users_single_admin']
+    branch_id [name: 'ix_users_branch_id']
+  }
+
+  checks {
+    `role <> 'ADMIN' OR status = 1` [name: 'ck_users_admin_active']
+    `(role = 'ADMIN' AND branch_id IS NULL) OR (role = 'ACCOUNTANT' AND branch_id IS NOT NULL)` [name: 'ck_users_role_branch']
+  }
+}
+
+Table auth_sessions {
+  id bigint [pk, increment]
+  user_id int [not null]
+  session_id varchar(64) [not null, unique]
+  refresh_token_hash varchar(255) [not null]
+  expires_at datetime [not null]
+  revoked_at datetime
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+}
+
+Table accounts {
+  id bigint [pk, increment]
+  branch_id bigint [not null]
+  kode_akun varchar(20) [not null]
+  nama_akun varchar(100) [not null]
+  kategori_akun account_category [not null]
+  subkategori_akun varchar(100)
+  report_group varchar(50) [note: 'Collation utf8mb4_bin']
+  saldo_normal normal_balance [not null]
+  status account_status [not null]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+
+  indexes {
+    branch_id [name: 'ix_accounts_branch_id']
+    (branch_id, id) [unique, name: 'uq_accounts_branch_id_id']
+    (branch_id, kode_akun) [unique, name: 'uq_accounts_branch_id_kode_akun']
+  }
+
+  checks {
+    `report_group IS NULL OR (LENGTH(report_group) = LENGTH(TRIM(report_group)) AND ((kategori_akun = 'ASSET' AND report_group IN ('ASET_LANCAR', 'ASET_TIDAK_LANCAR')) OR (kategori_akun = 'LIABILITY' AND report_group IN ('LIABILITAS_JANGKA_PENDEK', 'LIABILITAS_JANGKA_PANJANG')) OR (kategori_akun = 'EQUITY' AND report_group IN ('MODAL', 'SALDO_LABA', 'EKUITAS_LAIN')) OR (kategori_akun = 'REVENUE' AND report_group IN ('PENJUALAN', 'PENGHASILAN_OPERASIONAL_LAIN', 'PENGHASILAN_LAIN')) OR (kategori_akun = 'EXPENSE' AND report_group IN ('HPP', 'BEBAN_OPERASIONAL', 'BEBAN_KEUANGAN', 'BEBAN_LAIN', 'BEBAN_PAJAK_PENGHASILAN'))))` [name: 'ck_accounts_report_group_category']
+  }
+}
+
+Table journals {
+  id int [pk, increment]
+  branch_id bigint [not null]
+  nomor_jurnal varchar(30) [not null]
+  tanggal date [not null]
+  deskripsi text [not null]
+  jenis_jurnal journal_type [not null, default: 'GENERAL']
+  status journal_status [not null, default: 'DRAFT']
+  sumber journal_source [not null, default: 'MANUAL']
+  numbering_mode journal_number_mode [not null, default: 'MANUAL']
+  opening_marker int [note: 'Generated STORED. Bernilai 1 untuk OPENING dan NULL untuk GENERAL.']
+  created_by int [not null]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+
+  indexes {
+    branch_id [name: 'ix_journals_branch_id']
+    (branch_id, id) [unique, name: 'uq_journals_branch_id_id']
+    (branch_id, nomor_jurnal) [unique, name: 'uq_journals_branch_id_nomor_jurnal']
+    (branch_id, opening_marker) [unique, name: 'uq_journals_branch_id_opening_marker']
+  }
+}
+
+Table journal_details {
+  id int [pk, increment]
+  branch_id bigint [not null]
+  journal_id int [not null]
+  line_no int [not null]
+  account_id bigint [not null]
+  debit decimal(19,2) [not null]
+  kredit decimal(19,2) [not null]
+
+  indexes {
+    branch_id [name: 'ix_journal_details_branch_id']
+    (journal_id, line_no) [unique, name: 'uq_journal_details_journal_id_line_no']
+  }
+
+  checks {
+    `line_no > 0` [name: 'ck_journal_details_positive_line_no']
+    `(debit > 0 AND kredit = 0) OR (debit = 0 AND kredit > 0)` [name: 'ck_journal_details_one_positive_side']
+  }
+}
+
+Table journal_code_sequences {
+  id int [pk, increment]
+  branch_id bigint [not null]
+  tanggal_pembuatan date [not null]
+  tipe_kode varchar(3) [not null]
+  last_value int [not null, note: 'Nilai awal 0 ditetapkan oleh aplikasi.']
+
+  indexes {
+    branch_id [name: 'ix_journal_code_sequences_branch_id']
+    (branch_id, tanggal_pembuatan, tipe_kode) [unique, name: 'uq_journal_code_sequences_branch_date_type']
+  }
+
+  checks {
+    `last_value >= 0` [name: 'ck_journal_code_sequences_nonnegative_last_value']
+  }
+}
+
+Table journal_idempotencies {
+  id int [pk, increment]
+  branch_id bigint [not null]
+  user_id int [not null]
+  operation varchar(30) [not null]
+  idempotency_key varchar(128) [not null]
+  payload_hash varchar(64) [not null]
+  response_json text
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    branch_id [name: 'ix_journal_idempotencies_branch_id']
+    user_id [name: 'ix_journal_idempotencies_user_id']
+    (branch_id, user_id, operation, idempotency_key) [unique, name: 'uq_journal_idempotencies_branch_user_operation_key']
+  }
+}
+
+Table ai_agent_threads {
+  id varchar(36) [pk, note: 'UUID dibuat oleh aplikasi.']
+  user_id int [not null]
+  branch_id bigint [not null]
+  title varchar(150) [not null]
+  model_key varchar(64)
+  status varchar(32) [not null, default: 'PROCESSING']
+  proposal_version int [not null, default: 0]
+  saved_journals json
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+
+  indexes {
+    branch_id [name: 'ix_ai_agent_threads_branch_id']
+    (user_id, updated_at) [name: 'ix_ai_agent_threads_user_id_updated_at']
+    (branch_id, user_id, updated_at) [name: 'ix_ai_agent_threads_branch_user_updated']
+  }
+}
+
+Table journal_references {
+  id bigint [pk, increment]
+  branch_id bigint [not null]
+  source_journal_code varchar(120) [not null, note: 'Collation utf8mb4_bin']
+  transaction_date date
+  description text [not null]
+  lines json [not null]
+  content_hash varchar(64) [not null]
+  source_filename varchar(255) [not null]
+  source_sheet varchar(128)
+  status varchar(8) [not null, default: 'ACTIVE', note: 'Collation utf8mb4_bin']
+  created_by int [not null]
+  updated_by int
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`, note: 'ON UPDATE CURRENT_TIMESTAMP']
+
+  indexes {
+    (branch_id, content_hash) [unique, name: 'uq_journal_references_branch_hash']
+    (branch_id, status, id) [name: 'ix_journal_references_branch_status_id']
+    (branch_id, source_journal_code, transaction_date) [name: 'ix_journal_references_branch_source_date']
+  }
+
+  checks {
+    `status IN ('ACTIVE', 'INACTIVE') AND status = UPPER(status)` [name: 'ck_journal_references_status']
+  }
+}
+
+Ref fk_users_branch_id_branches: users.branch_id > branches.id [delete: restrict]
+Ref fk_auth_sessions_user_id_users: auth_sessions.user_id > users.id [delete: restrict]
+Ref fk_accounts_branch_id_branches: accounts.branch_id > branches.id [delete: restrict]
+Ref fk_journals_branch_id_branches: journals.branch_id > branches.id [delete: restrict]
+Ref fk_journals_created_by_users: journals.created_by > users.id [delete: restrict]
+Ref fk_journal_details_branch_id_branches: journal_details.branch_id > branches.id [delete: restrict]
+Ref fk_journal_details_branch_id_journals: journal_details.(branch_id, journal_id) > journals.(branch_id, id) [delete: restrict]
+Ref fk_journal_details_branch_id_accounts: journal_details.(branch_id, account_id) > accounts.(branch_id, id) [delete: restrict]
+Ref fk_journal_code_sequences_branch_id_branches: journal_code_sequences.branch_id > branches.id [delete: restrict]
+Ref fk_journal_idempotencies_branch_id_branches: journal_idempotencies.branch_id > branches.id [delete: restrict]
+Ref fk_journal_idempotencies_user_id_users: journal_idempotencies.user_id > users.id [delete: restrict]
+Ref fk_ai_agent_threads_branch_id_branches: ai_agent_threads.branch_id > branches.id [delete: restrict]
+Ref fk_ai_agent_threads_user_id_users: ai_agent_threads.user_id > users.id [delete: restrict]
+Ref fk_journal_references_branch_id_branches: journal_references.branch_id > branches.id [delete: restrict]
+Ref fk_journal_references_created_by_users: journal_references.created_by > users.id [delete: restrict]
+Ref fk_journal_references_updated_by_users: journal_references.updated_by > users.id [delete: restrict]

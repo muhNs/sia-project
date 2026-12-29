@@ -405,6 +405,19 @@ Ulangan aksi terhadap transaksi yang sudah dalam kondisi yang diminta mempertaha
 
 Jika `409 stale_version`, ambil snapshot terbaru dan minta review atas usulan baru. `409 session_conflict` menunjukkan operasi yang berkonflik, `batch_not_ready` meminta penyelesaian transaksi, dan `session_finished` menunjukkan thread terminal. `422 invalid_edit` dapat menyertakan `issues` dan `snapshot` agar editor menampilkan masalah dan memakai versi yang berlaku. `invalid_transaction` berarti target sudah tidak sesuai, dan `invalid_model` berarti pilihan tidak terdaftar. `503 model_unavailable`, `provider_rate_limited`, `provider_busy`, `provider_auth_error`, `provider_model_not_found` atau `provider_quota_exhausted` menunjukkan masalah ketersediaan yang perlu ditangani menurut kode. `504 provider_timeout` dapat menyertakan `thread_id`. Muat snapshot itu, lalu jika `can_retry=true` panggil `POST /api/v1/ai-agent/threads/{thread_id}/actions?retry=true` tanpa body. `409 retry_required` juga mengarahkan ke alur ini. Retry memakai checkpoint yang sama.
 
+#### Progres dengan SSE
+
+Kirim `Accept: text/event-stream` pada `POST /api/v1/ai-agent/threads` atau `POST /api/v1/ai-agent/threads/{thread_id}/actions`, termasuk aksi retry. Kirim cookie autentikasi dan header mutasi seperti pada request JSON. Respons default tetap `application/json`.
+
+| Event | Isi `data` |
+| --- | --- |
+| `session` | `thread_id` setelah sesi baru tercatat. |
+| `progress` | `phase` dengan nama node LangGraph yang sedang dimulai. |
+| `snapshot` | `ThreadSnapshot` lengkap saat operasi selesai atau workflow menunggu tindakan pengguna. |
+| `error` | `status` yang setara dengan status HTTP serta kode dan detail error. Event dapat menyertakan `thread_id`, `issues`, atau `snapshot`. |
+
+Stream berakhir setelah `snapshot` atau `error`. Selama menunggu node, server dapat mengirim komentar `keep-alive`. Error autentikasi dan bentuk request yang diperiksa sebelum stream dimulai tetap memakai respons HTTP JSON. Jika koneksi terputus, baca ulang `GET /api/v1/ai-agent/threads/{thread_id}` untuk memeriksa hasil sebelum meneruskan tindakan.
+
 ### Tahap 05 · Referensi Jurnal
 
 Impor menyimpan contoh historis untuk retrieval AI per cabang. Pencatatan jurnal, ledger dan saldo memakai data jurnal tersendiri. Daftar referensi menyertakan `total` untuk filter aktif, misalnya `GET /api/v1/journal-references?status=ACTIVE&pageSize=1`. `total` adalah jumlah referensi sesuai filter. Penggunaan pada satu usulan dapat terlihat pada `reference_ids` transaksi AI.
@@ -1178,7 +1191,7 @@ Satu pesan dapat memuat satu atau beberapa transaksi. Kembalikan snapshot setela
 - Parameter
   - `branchId` (query, string / null, lihat aturan role dan scope)
 - Body `application/json` (wajib) memakai `CreateThreadRequest`.
-- Respons `201` dengan `application/json` dan bentuk `ThreadSnapshot`.
+- Respons `201` berupa `ThreadSnapshot` JSON atau [`text/event-stream`](#progres-dengan-sse) sesuai header `Accept`.
 - Error khusus 422 input/model, 503 provider/model, 504 timeout.
 
 <a id="op-get-ai-agent-threads"></a>
@@ -1216,7 +1229,7 @@ Kirim satu action JSON atau retry=true tanpa body. Aksi pembatalan dan pemulihan
   - `retry` (query, boolean, opsional, default `false`)
   - `branchId` (query, string / null, lihat aturan role dan scope)
 - Body `application/json` memakai salah satu dari `ClarifyAction`, `EditAction`, `ApproveAction`, `CancelAction`, `CancelTransactionAction` atau `RestoreTransactionAction`. Kosong untuk retry.
-- Respons `200` dengan `application/json` dan bentuk `ThreadSnapshot`.
+- Respons `200` berupa `ThreadSnapshot` JSON atau [`text/event-stream`](#progres-dengan-sse) sesuai header `Accept`.
 - Error khusus 404 thread atau target aksi terstruktur tak ditemukan, 409 versi/status/konkurensi, 422 aksi/koreksi, 503 provider, 504 timeout.
 
 <a id="op-patch-ai-agent-threads-thread-id-model"></a>

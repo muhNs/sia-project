@@ -32,6 +32,9 @@ from app.services.journals import service as journal_service
 from app.services.journals.schemas import JournalDraftPayload
 
 
+AgentEventSink = Callable[[str, dict[str, str]], None]
+
+
 def owned_threads(user_id: int, branch_id: int):
     return select(AIAgentThread).where(
         AIAgentThread.user_id == user_id, AIAgentThread.branch_id == branch_id,
@@ -100,9 +103,11 @@ class AIAgentService:
         ) else None)
 
     @contextmanager
-    def _runtime(self) -> Iterator[WorkflowSession]:
+    def _runtime(self, emit: AgentEventSink | None = None) -> Iterator[WorkflowSession]:
+        on_node_start = None if emit is None else lambda phase: emit("progress", {"phase": phase})
         with open_sqlite_checkpointer(self.checkpoint_path) as saver:
-            yield WorkflowSession(build_workflow(self.dependencies, saver), self.dependencies.store,
+            yield WorkflowSession(build_workflow(self.dependencies, saver, on_node_start=on_node_start),
+                                  self.dependencies.store,
                                   self.catalog, serialize=False, reference_lookup=self.dependencies.reference_lookup)
 
     @contextmanager
@@ -114,7 +119,7 @@ class AIAgentService:
         except SessionConflictError as exc:
             raise AgentServiceError(409, str(exc), "session_conflict", thread_id=thread_id) from exc
 
-    def create(self, payload: CreateThreadRequest) -> ThreadSnapshot:
+    def create(self, payload: CreateThreadRequest, *, emit: AgentEventSink | None = None) -> ThreadSnapshot:
         with self.db_factory() as db:
             verify_accountant(db, self.user_id, self.branch_id)
         selected = self._model(payload.model_key)
@@ -126,7 +131,9 @@ class AIAgentService:
                 db.add(AIAgentThread(id=thread_id, user_id=self.user_id, branch_id=self.branch_id, title=payload.message[:150],
                                      model_key=selected, status="PROCESSING", proposal_version=0))
                 db.commit()
-            with self._runtime() as workflow:
+            if emit is not None:
+                emit("session", {"thread_id": thread_id})
+            with self._runtime(emit) as workflow:
                 self._run(thread_id, lambda: workflow.start(
                     {"thread_id": thread_id, "text": payload.message}, model_key=selected,
                 ))
@@ -182,10 +189,12 @@ class AIAgentService:
             updated = self._row(thread_id)
             return ThreadModelResponse(thread_id=thread_id, model_key=selected, updated_at=updated.updated_at)
 
-    def action(self, thread_id: str, payload: AgentAction) -> ThreadSnapshot:
+    def action(
+        self, thread_id: str, payload: AgentAction, *, emit: AgentEventSink | None = None,
+    ) -> ThreadSnapshot:
         self._row(thread_id)
         # An identical concurrent approval waits for the first commit, then replays it.
-        with self._exclusive(thread_id, timeout=10 if isinstance(payload, ApproveAction) else 0), self._runtime() as workflow:
+        with self._exclusive(thread_id, timeout=10 if isinstance(payload, ApproveAction) else 0), self._runtime(emit) as workflow:
             row = self._row(thread_id)
             if isinstance(payload, ApproveAction) and row.status == "DRAFT_SAVED" and (
                 row.proposal_version == payload.proposal_version and row.saved_journals
@@ -256,9 +265,9 @@ class AIAgentService:
                                             issues=issues, snapshot=result)
             return result
 
-    def retry(self, thread_id: str) -> ThreadSnapshot:
+    def retry(self, thread_id: str, *, emit: AgentEventSink | None = None) -> ThreadSnapshot:
         self._row(thread_id)
-        with self._exclusive(thread_id), self._runtime() as workflow:
+        with self._exclusive(thread_id), self._runtime(emit) as workflow:
             row = self._row(thread_id)
             if row.status in {"DRAFT_SAVED", "CANCELLED"}:
                 raise AgentServiceError(409, "Sesi telah selesai.", "session_finished", thread_id=thread_id)

@@ -50,7 +50,7 @@ class Response:
         return result
 
 
-async def request(method, path, *, body=None, cookies=None, headers=None) -> Response:
+async def request(method, path, *, body=None, cookies=None, headers=None, on_response_chunk=None) -> Response:
     raw_body = b"" if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
     raw_headers = [(key.lower().encode(), value.encode()) for key, value in (headers or {}).items()]
     if cookies:
@@ -59,17 +59,23 @@ async def request(method, path, *, body=None, cookies=None, headers=None) -> Res
         )
     messages = []
     sent = False
+    response_done = asyncio.Event()
 
     async def receive():
         nonlocal sent
         if not sent:
             sent = True
             return {"type": "http.request", "body": raw_body, "more_body": False}
-        await asyncio.sleep(0)
+        await response_done.wait()
         return {"type": "http.disconnect"}
 
     async def send(message):
         messages.append(message)
+        if message["type"] == "http.response.body":
+            if on_response_chunk is not None and message.get("body"):
+                on_response_chunk(message["body"])
+            if not message.get("more_body", False):
+                response_done.set()
 
     query = b""
     request_path = path

@@ -3453,6 +3453,22 @@
               ],
               "title": "Branchid"
             }
+          },
+          {
+            "name": "accept",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accept"
+            }
           }
         ],
         "requestBody": {
@@ -3472,6 +3488,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ThreadSnapshot"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -3850,6 +3871,22 @@
               ],
               "title": "Branchid"
             }
+          },
+          {
+            "name": "accept",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accept"
+            }
           }
         ],
         "requestBody": {
@@ -3906,6 +3943,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ThreadSnapshot"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

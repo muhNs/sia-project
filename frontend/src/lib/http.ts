@@ -133,6 +133,11 @@ publicApi.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    // The fetch adapter exposes the error body as a stream for SSE requests.
+    if (typeof ReadableStream !== 'undefined' && error.response?.data instanceof ReadableStream) {
+      error.response.data = await new Response(error.response.data).json().catch(() => ({}));
+    }
+
     const config = error.config as RetryableRequestConfig | undefined;
     const activeSession = config?.sessionIdentity === sessionIdentity && !config?.signal?.aborted;
     if (error.response?.status === 401 && activeSession && canRefreshRequest(config)) {

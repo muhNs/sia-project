@@ -4,18 +4,20 @@ from collections.abc import Callable
 from typing import Annotated, TypeVar
 from uuid import UUID
 
-from fastapi import Body, Depends, Path, Query
-from fastapi.responses import JSONResponse
+from fastapi import Body, Depends, Header, Path, Query
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.middleware.branch_scope import AccountantActor, DbSession
 from app.services.ai_agent.schemas import (
-    AgentAction, AgentErrorResponse, CreateThreadRequest, ThreadListQuery, UpdateThreadModelRequest,
+    AgentAction, CreateThreadRequest, ThreadListQuery, ThreadSnapshot, UpdateThreadModelRequest,
 )
-from app.services.ai_agent.service import AIAgentService, AgentServiceError
+from app.services.ai_agent.service import AIAgentService, AgentEventSink, AgentServiceError
+from app.services.ai_agent.streaming import AgentRun, accepts_sse, error_body, stream_run
 
 ThreadId = Annotated[UUID, Path(description="ID sesi AI Agent milik pengguna.")]
+Accept = Annotated[str | None, Header()]
 T = TypeVar("T")
 
 
@@ -41,17 +43,23 @@ def _respond(operation: Callable[[], T]) -> T | JSONResponse:
     try:
         return operation()
     except AgentServiceError as exc:
-        body = AgentErrorResponse(detail=exc.detail, code=exc.code, thread_id=exc.thread_id,
-                                  issues=exc.issues, snapshot=exc.snapshot)
-        return JSONResponse(status_code=exc.status, content=body.model_dump(mode="json", exclude_none=True))
+        return JSONResponse(status_code=exc.status, content=error_body(exc))
+
+
+def _run_response(
+    operation: AgentRun, accept: str | None, *, status_code: int = 200,
+) -> ThreadSnapshot | JSONResponse | StreamingResponse:
+    if accepts_sse(accept):
+        return stream_run(operation, status_code=status_code)
+    return _respond(lambda: operation(None))
 
 
 def models(service: AgentService):
     return _respond(service.models)
 
 
-def create_thread(payload: CreateThreadRequest, service: AgentService):
-    return _respond(lambda: service.create(payload))
+def create_thread(payload: CreateThreadRequest, service: AgentService, accept: Accept = None):
+    return _run_response(lambda emit: service.create(payload, emit=emit), accept, status_code=201)
 
 
 def list_threads(query: Annotated[ThreadListQuery, Query()], service: AgentService):
@@ -64,16 +72,19 @@ def get_thread(thread_id: ThreadId, service: AgentService):
 
 def actions(thread_id: ThreadId, service: AgentService,
             payload: Annotated[AgentAction | None, Body()] = None,
-            retry: Annotated[bool, Query(description="Retry the failed runner task without resubmitting an action.")] = False):
-    def execute():
+            retry: Annotated[bool, Query(description="Retry the failed runner task without resubmitting an action.")] = False,
+            accept: Accept = None):
+    def execute(emit: AgentEventSink | None) -> ThreadSnapshot:
         if retry:
-            if payload is None:
-                return service.retry(str(thread_id))
-        elif payload is not None:
-            return service.action(str(thread_id), payload)
-        raise AgentServiceError(422, "Kirim satu aksi, atau gunakan retry=true tanpa body.",
+            return service.retry(str(thread_id), emit=emit)
+        assert payload is not None
+        return service.action(str(thread_id), payload, emit=emit)
+
+    if retry == (payload is not None):
+        exc = AgentServiceError(422, "Kirim satu aksi, atau gunakan retry=true tanpa body.",
                                 "invalid_action", thread_id=str(thread_id))
-    return _respond(execute)
+        return JSONResponse(status_code=exc.status, content=error_body(exc))
+    return _run_response(execute, accept)
 
 
 def update_model(thread_id: ThreadId, payload: UpdateThreadModelRequest, service: AgentService):
